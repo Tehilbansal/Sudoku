@@ -1,0 +1,6 @@
+{
+  "name": "Zen Sudoku",
+  "description": "A tactile, serene Sudoku puzzle game featuring three levels of toughness: Easy, Medium, and Hard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

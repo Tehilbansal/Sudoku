@@ -1,0 +1,67 @@
+<resources>
+    <string name="app_name">Zen Sudoku</string>
+    <string name="home_subtitle">Quiet focus. Pure logic.</string>
+    <string name="home_select_toughness">Select Toughness</string>
+    <string name="home_resume_title">Continue Puzzle</string>
+    <string name="home_resume_subtitle">%1$s • %2$s • %3$d%% complete</string>
+    <string name="home_resume_action">Resume</string>
+    <string name="home_best_time">Best %1$s</string>
+    <string name="home_no_best_time">No record yet</string>
+    <string name="home_solved_count">%1$d solved</string>
+    <string name="home_hero_cd">Minimalist Sudoku grid stationery illustration</string>
+
+    <string name="difficulty_easy">Easy</string>
+    <string name="difficulty_easy_desc">Gentle openings for a calm warm-up</string>
+    <string name="difficulty_easy_clues">42–46 clues</string>
+
+    <string name="difficulty_medium">Medium</string>
+    <string name="difficulty_medium_desc">Balanced patterns and steady deduction</string>
+    <string name="difficulty_medium_clues">33–36 clues</string>
+
+    <string name="difficulty_hard">Hard</string>
+    <string name="difficulty_hard_desc">Sparse clues demanding sharp strategy</string>
+    <string name="difficulty_hard_clues">25–28 clues</string>
+
+    <string name="game_mistakes_label">Mistakes</string>
+    <string name="game_time_label">Time</string>
+    <string name="game_difficulty_label">Level</string>
+    <string name="game_generating_puzzle">Crafting your puzzle…</string>
+
+    <string name="action_undo">Undo</string>
+    <string name="action_erase">Erase</string>
+    <string name="action_notes">Notes</string>
+    <string name="action_notes_on">ON</string>
+    <string name="action_notes_off">OFF</string>
+    <string name="action_hint">Hint</string>
+    <string name="action_new_game">New</string>
+
+    <string name="cd_back_home">Back to level selection</string>
+    <string name="cd_pause_game">Pause puzzle</string>
+    <string name="cd_resume_game">Resume puzzle</string>
+    <string name="cd_toggle_theme">Switch light and dark theme</string>
+    <string name="cd_new_puzzle">Start a new puzzle</string>
+    <string name="cd_victory_seal">Puzzle mastery seal emblem</string>
+    <string name="cd_number_key">Enter digit %1$d</string>
+    <string name="cd_cell_empty">Row %1$d column %2$d empty</string>
+    <string name="cd_cell_filled">Row %1$d column %2$d digit %3$d</string>
+
+    <string name="pause_title">Paused</string>
+    <string name="pause_message">Take a breath. Your board is safely tucked away while the clock rests.</string>
+    <string name="pause_resume_button">Resume Puzzle</string>
+    <string name="pause_restart_button">New Puzzle</string>
+
+    <string name="victory_title">Puzzle Mastered</string>
+    <string name="victory_new_record">New Best Time</string>
+    <string name="victory_subtitle">Every row, column, and box aligned with quiet precision.</string>
+    <string name="victory_play_again">Next %1$s Puzzle</string>
+    <string name="victory_choose_level">Change Toughness</string>
+
+    <string name="mistake_limit_title">Three Mistakes Reached</string>
+    <string name="mistake_limit_message">You hit the 3-mistake mark on this %1$s board. Would you like to keep solving anyway or start fresh?</string>
+    <string name="mistake_limit_continue">Keep Solving</string>
+    <string name="mistake_limit_new_puzzle">New Puzzle</string>
+
+    <string name="new_game_dialog_title">Start a New Puzzle?</string>
+    <string name="new_game_dialog_message">Pick a toughness level to deal a fresh board.</string>
+    <string name="dialog_cancel">Cancel</string>
+</resources>
