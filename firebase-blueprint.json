@@ -1,0 +1,327 @@
+{
+  "entities": {
+    "PlayerProfile": {
+      "title": "PlayerProfile",
+      "description": "Public competitive Sudoku profile holding separate Elo ratings and win-loss records for Easy, Medium, and Hard levels. Contains no PII.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase UID of the player."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Public display name shown in matches and leaderboards."
+        },
+        "easyRating": {
+          "type": "integer",
+          "description": "Independent Elo rating for Easy difficulty (starts at 1200)."
+        },
+        "easyWins": {
+          "type": "integer",
+          "description": "Total online wins on Easy difficulty."
+        },
+        "easyLosses": {
+          "type": "integer",
+          "description": "Total online losses on Easy difficulty."
+        },
+        "mediumRating": {
+          "type": "integer",
+          "description": "Independent Elo rating for Medium difficulty (starts at 1200)."
+        },
+        "mediumWins": {
+          "type": "integer",
+          "description": "Total online wins on Medium difficulty."
+        },
+        "mediumLosses": {
+          "type": "integer",
+          "description": "Total online losses on Medium difficulty."
+        },
+        "hardRating": {
+          "type": "integer",
+          "description": "Independent Elo rating for Hard difficulty (starts at 1200)."
+        },
+        "hardWins": {
+          "type": "integer",
+          "description": "Total online wins on Hard difficulty."
+        },
+        "hardLosses": {
+          "type": "integer",
+          "description": "Total online losses on Hard difficulty."
+        },
+        "lastAppliedMatchId": {
+          "type": "string",
+          "description": "Most recently applied completed match ID to prevent double Elo updates."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "easyRating",
+        "easyWins",
+        "easyLosses",
+        "mediumRating",
+        "mediumWins",
+        "mediumLosses",
+        "hardRating",
+        "hardWins",
+        "hardLosses",
+        "lastAppliedMatchId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Per-difficulty ranked leaderboard entry storing a player's independent rating and win-loss record for one toughness tier.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase UID of the player."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Public display name shown on the leaderboard."
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["easy", "medium", "hard"],
+          "description": "Toughness tier for this leaderboard."
+        },
+        "rating": {
+          "type": "integer",
+          "description": "Current Elo rating for this difficulty level."
+        },
+        "wins": {
+          "type": "integer",
+          "description": "Total online wins at this difficulty level."
+        },
+        "losses": {
+          "type": "integer",
+          "description": "Total online losses at this difficulty level."
+        },
+        "lastAppliedMatchId": {
+          "type": "string",
+          "description": "Most recently applied completed match ID for idempotency."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "difficulty",
+        "rating",
+        "wins",
+        "losses",
+        "lastAppliedMatchId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "QueueEntry": {
+      "title": "QueueEntry",
+      "description": "Active matchmaking queue entry partitioned by difficulty level for rating-based opponent discovery.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase UID of the waiting player."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Public display name of the waiting player."
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["easy", "medium", "hard"],
+          "description": "Toughness tier queued for."
+        },
+        "rating": {
+          "type": "integer",
+          "description": "Player's Elo rating for the selected difficulty."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "matched"],
+          "description": "Queue status."
+        },
+        "matchId": {
+          "type": "string",
+          "description": "Assigned match document ID once paired, or empty string while waiting."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Heartbeat server timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "difficulty",
+        "rating",
+        "status",
+        "matchId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OnlineMatch": {
+      "title": "OnlineMatch",
+      "description": "Real-time 1v1 ranked Sudoku race sharing one unique-solution puzzle between two matched players.",
+      "type": "object",
+      "properties": {
+        "difficulty": {
+          "type": "string",
+          "enum": ["easy", "medium", "hard"],
+          "description": "Toughness level of this match."
+        },
+        "player1Id": {
+          "type": "string",
+          "description": "UID of Player 1."
+        },
+        "player2Id": {
+          "type": "string",
+          "description": "UID of Player 2."
+        },
+        "player1Name": {
+          "type": "string",
+          "description": "Display name of Player 1."
+        },
+        "player2Name": {
+          "type": "string",
+          "description": "Display name of Player 2."
+        },
+        "player1Rating": {
+          "type": "integer",
+          "description": "Pre-match Elo rating of Player 1 for this difficulty."
+        },
+        "player2Rating": {
+          "type": "integer",
+          "description": "Pre-match Elo rating of Player 2 for this difficulty."
+        },
+        "puzzleDigits": {
+          "type": "string",
+          "description": "81-character string of initial clues (0 for empty cells)."
+        },
+        "solutionDigits": {
+          "type": "string",
+          "description": "81-character string of the verified unique solution (digits 1-9)."
+        },
+        "editableCount": {
+          "type": "integer",
+          "description": "Number of empty cells that must be solved to win."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "completed"],
+          "description": "Current match lifecycle state."
+        },
+        "player1Solved": {
+          "type": "integer",
+          "description": "Live count of editable cells solved correctly by Player 1."
+        },
+        "player2Solved": {
+          "type": "integer",
+          "description": "Live count of editable cells solved correctly by Player 2."
+        },
+        "player1Mistakes": {
+          "type": "integer",
+          "description": "Live mistake count for Player 1 (max 3)."
+        },
+        "player2Mistakes": {
+          "type": "integer",
+          "description": "Live mistake count for Player 2 (max 3)."
+        },
+        "winnerId": {
+          "type": "string",
+          "description": "UID of the winning player once completed, or empty string while active."
+        },
+        "finishReason": {
+          "type": "string",
+          "enum": ["", "solved", "mistakes", "forfeit"],
+          "description": "How the match ended."
+        },
+        "winnerTimeSeconds": {
+          "type": "integer",
+          "description": "Elapsed seconds at match completion."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "difficulty",
+        "player1Id",
+        "player2Id",
+        "player1Name",
+        "player2Name",
+        "player1Rating",
+        "player2Rating",
+        "puzzleDigits",
+        "solutionDigits",
+        "editableCount",
+        "status",
+        "player1Solved",
+        "player2Solved",
+        "player1Mistakes",
+        "player2Mistakes",
+        "winnerId",
+        "finishReason",
+        "winnerTimeSeconds",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/playerProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/PlayerProfile" },
+      "description": "Per-user public competitive profile storing separate ratings and W-L records for Easy, Medium, and Hard."
+    },
+    "/leaderboards/{difficulty}/entries/{userId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Per-difficulty top player leaderboard entries ordered descending by rating."
+    },
+    "/queues/{difficulty}/players/{userId}": {
+      "schema": { "$ref": "#/entities/QueueEntry" },
+      "description": "Active rating-based matchmaking lobby partitioned by difficulty."
+    },
+    "/matches/{matchId}": {
+      "schema": { "$ref": "#/entities/OnlineMatch" },
+      "description": "Real-time 1v1 Sudoku race documents shared strictly between two matched participants."
+    }
+  }
+}

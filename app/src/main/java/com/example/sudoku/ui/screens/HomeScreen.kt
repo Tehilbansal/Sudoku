@@ -72,24 +72,19 @@ fun HomeScreen(
     onToggleTheme: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets.safeDrawing
-    ) { innerPadding ->
-        Box(
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
-            contentAlignment = Alignment.TopCenter
+                .widthIn(max = 640.dp),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 640.dp),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
                 item(key = "hero_header") {
                     HeroHeaderCard(
                         isDarkTheme = isDarkTheme,
@@ -145,9 +140,8 @@ fun HomeScreen(
                     )
                 }
 
-                item(key = "bottom_spacer") {
-                    Spacer(modifier = Modifier.height(12.dp))
-                }
+            item(key = "bottom_spacer") {
+                Spacer(modifier = Modifier.height(12.dp))
             }
         }
     }

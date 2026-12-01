@@ -64,4 +64,63 @@
     <string name="new_game_dialog_title">Start a New Puzzle?</string>
     <string name="new_game_dialog_message">Pick a toughness level to deal a fresh board.</string>
     <string name="dialog_cancel">Cancel</string>
+
+    <!-- Navigation & Auth -->
+    <string name="nav_solo">Solo</string>
+    <string name="nav_online">Online</string>
+    <string name="auth_headline">Quiet Logic.\nLive Competition.</string>
+    <string name="auth_subhead">Sign in with Google to race skill-matched opponents on identical boards and climb separate leaderboards for Easy, Medium, and Hard.</string>
+    <string name="auth_feature_solo">Three solo toughness levels with notes and hints</string>
+    <string name="auth_feature_match">Real-time 1v1 races on the exact same puzzle</string>
+    <string name="auth_feature_ratings">Independent Elo ratings &amp; leaderboards per level</string>
+    <string name="auth_google_button">Sign in with Google</string>
+    <string name="auth_signing_in">Signing in…</string>
+    <string name="cd_sign_out">Sign out</string>
+
+    <!-- Online Hub & Leaderboards -->
+    <string name="online_hub_title">Online Ranked</string>
+    <string name="online_your_ratings">Your Separate Level Ratings</string>
+    <string name="online_find_match_section">Ranked 1v1 Race</string>
+    <string name="online_find_match_button">Find Match</string>
+    <string name="online_elo_value">%1$d Elo</string>
+    <string name="online_wl_record">%1$dW – %2$dL</string>
+    <string name="online_rules_caption">No hints • 3 mistakes forfeits • First to solve wins</string>
+    <string name="online_leaderboard_title">Leaderboard</string>
+    <string name="online_leaderboard_empty">No ranked players yet on this level. Play a match to claim #1!</string>
+    <string name="online_leaderboard_you">You</string>
+    <string name="online_retry">Retry</string>
+    <string name="online_sign_out_title">Sign Out?</string>
+    <string name="online_sign_out_message">You can sign back in anytime to keep your ratings and leaderboard positions.</string>
+    <string name="online_sign_out_confirm">Sign Out</string>
+
+    <!-- Matchmaking Lobby -->
+    <string name="matchmaking_title">Finding Opponent</string>
+    <string name="matchmaking_subtitle">Matching you with a similar %1$s rating…</string>
+    <string name="matchmaking_window_label">Rating window: %1$d – %2$d Elo (±%3$d)</string>
+    <string name="matchmaking_widening_hint">Window widens gradually so you find a fair match fast</string>
+    <string name="matchmaking_wait_time">Waiting %1$s</string>
+    <string name="matchmaking_cancel">Cancel Search</string>
+
+    <!-- Live 1v1 Race -->
+    <string name="race_you_label">You</string>
+    <string name="race_cells_progress">%1$d / %2$d</string>
+    <string name="race_resign">Resign</string>
+    <string name="cd_resign_match">Resign match</string>
+    <string name="race_resign_title">Resign Online Match?</string>
+    <string name="race_resign_message">Resigning awards this %1$s match to your opponent and updates your %1$s Elo rating.</string>
+    <string name="race_resign_confirm">Resign Match</string>
+    <string name="race_syncing">Connecting to match…</string>
+
+    <!-- Match Result Modal -->
+    <string name="race_result_victory">Victory</string>
+    <string name="race_result_defeat">Defeat</string>
+    <string name="race_reason_you_solved">You solved the board first!</string>
+    <string name="race_reason_opponent_solved">%1$s completed the board first.</string>
+    <string name="race_reason_you_mistakes">You reached 3 mistakes.</string>
+    <string name="race_reason_opponent_mistakes">%1$s reached 3 mistakes.</string>
+    <string name="race_reason_you_forfeit">You resigned the match.</string>
+    <string name="race_reason_opponent_forfeit">%1$s resigned the match.</string>
+    <string name="race_elo_card_title">%1$s Rating Update</string>
+    <string name="race_play_again">Find Another Match</string>
+    <string name="race_back_to_hub">Back to Online Hub</string>
 </resources>

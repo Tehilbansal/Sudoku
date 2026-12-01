@@ -1,0 +1,475 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything not explicitly permitted.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDifficulty(diff) {
+      return diff is string && diff in ['easy', 'medium', 'hard'];
+    }
+
+    function isValidDisplayName(name) {
+      return name is string && name.size() >= 1 && name.size() <= 50;
+    }
+
+    function isValidRating(rating) {
+      return rating is int && rating >= 100 && rating <= 4000;
+    }
+
+    function isValidCounter(n) {
+      return n is int && n >= 0 && n <= 1000000;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isCompletedMatchParticipant(matchId, diff) {
+      return isValidId(matchId) &&
+        exists(/databases/$(database)/documents/matches/$(matchId)) &&
+        get(/databases/$(database)/documents/matches/$(matchId)).data.status == 'completed' &&
+        get(/databases/$(database)/documents/matches/$(matchId)).data.difficulty == diff &&
+        (
+          get(/databases/$(database)/documents/matches/$(matchId)).data.player1Id == request.auth.uid ||
+          get(/databases/$(database)/documents/matches/$(matchId)).data.player2Id == request.auth.uid
+        );
+    }
+
+    function isCompletedMatchParticipantAnyDiff(matchId) {
+      return isValidId(matchId) &&
+        exists(/databases/$(database)/documents/matches/$(matchId)) &&
+        get(/databases/$(database)/documents/matches/$(matchId)).data.status == 'completed' &&
+        (
+          get(/databases/$(database)/documents/matches/$(matchId)).data.player1Id == request.auth.uid ||
+          get(/databases/$(database)/documents/matches/$(matchId)).data.player2Id == request.auth.uid
+        );
+    }
+
+    // --- ENTITY VALIDATION BLUEPRINTS ---
+
+    function isValidPlayerProfile(data) {
+      return data.userId is string && isValidId(data.userId) &&
+        isValidDisplayName(data.displayName) &&
+        isValidRating(data.easyRating) &&
+        isValidCounter(data.easyWins) &&
+        isValidCounter(data.easyLosses) &&
+        isValidRating(data.mediumRating) &&
+        isValidCounter(data.mediumWins) &&
+        isValidCounter(data.mediumLosses) &&
+        isValidRating(data.hardRating) &&
+        isValidCounter(data.hardWins) &&
+        isValidCounter(data.hardLosses) &&
+        data.lastAppliedMatchId is string && data.lastAppliedMatchId.size() <= 128 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidLeaderboardEntry(data) {
+      return data.userId is string && isValidId(data.userId) &&
+        isValidDisplayName(data.displayName) &&
+        isValidDifficulty(data.difficulty) &&
+        isValidRating(data.rating) &&
+        isValidCounter(data.wins) &&
+        isValidCounter(data.losses) &&
+        data.lastAppliedMatchId is string && data.lastAppliedMatchId.size() <= 128 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidQueueEntry(data) {
+      return data.userId is string && isValidId(data.userId) &&
+        isValidDisplayName(data.displayName) &&
+        isValidDifficulty(data.difficulty) &&
+        isValidRating(data.rating) &&
+        data.status is string && data.status in ['waiting', 'matched'] &&
+        data.matchId is string && data.matchId.size() <= 128 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidOnlineMatch(data) {
+      return isValidDifficulty(data.difficulty) &&
+        data.player1Id is string && isValidId(data.player1Id) &&
+        data.player2Id is string && isValidId(data.player2Id) &&
+        data.player1Id != data.player2Id &&
+        isValidDisplayName(data.player1Name) &&
+        isValidDisplayName(data.player2Name) &&
+        isValidRating(data.player1Rating) &&
+        isValidRating(data.player2Rating) &&
+        data.puzzleDigits is string && data.puzzleDigits.size() == 81 && data.puzzleDigits.matches('^[0-9]{81}$') &&
+        data.solutionDigits is string && data.solutionDigits.size() == 81 && data.solutionDigits.matches('^[1-9]{81}$') &&
+        data.editableCount is int && data.editableCount >= 1 && data.editableCount <= 81 &&
+        data.status is string && data.status in ['active', 'completed'] &&
+        data.player1Solved is int && data.player1Solved >= 0 && data.player1Solved <= data.editableCount &&
+        data.player2Solved is int && data.player2Solved >= 0 && data.player2Solved <= data.editableCount &&
+        data.player1Mistakes is int && data.player1Mistakes >= 0 && data.player1Mistakes <= 3 &&
+        data.player2Mistakes is int && data.player2Mistakes >= 0 && data.player2Mistakes <= 3 &&
+        data.winnerId is string && data.winnerId.size() <= 128 &&
+        data.finishReason is string && data.finishReason in ['', 'solved', 'mistakes', 'forfeit'] &&
+        data.winnerTimeSeconds is int && data.winnerTimeSeconds >= 0 && data.winnerTimeSeconds <= 86400 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isMatchImmutablePreserved() {
+      return incoming().difficulty == existing().difficulty &&
+        incoming().player1Id == existing().player1Id &&
+        incoming().player2Id == existing().player2Id &&
+        incoming().player1Name == existing().player1Name &&
+        incoming().player2Name == existing().player2Name &&
+        incoming().player1Rating == existing().player1Rating &&
+        incoming().player2Rating == existing().player2Rating &&
+        incoming().puzzleDigits == existing().puzzleDigits &&
+        incoming().solutionDigits == existing().solutionDigits &&
+        incoming().editableCount == existing().editableCount &&
+        incoming().createdAt == existing().createdAt;
+    }
+
+    function isValidProfileRatingDelta() {
+      return math.abs(incoming().easyRating - existing().easyRating) <= 40 &&
+        math.abs(incoming().mediumRating - existing().mediumRating) <= 40 &&
+        math.abs(incoming().hardRating - existing().hardRating) <= 40 &&
+        incoming().easyWins >= existing().easyWins && incoming().easyWins <= existing().easyWins + 1 &&
+        incoming().easyLosses >= existing().easyLosses && incoming().easyLosses <= existing().easyLosses + 1 &&
+        incoming().mediumWins >= existing().mediumWins && incoming().mediumWins <= existing().mediumWins + 1 &&
+        incoming().mediumLosses >= existing().mediumLosses && incoming().mediumLosses <= existing().mediumLosses + 1 &&
+        incoming().hardWins >= existing().hardWins && incoming().hardWins <= existing().hardWins + 1 &&
+        incoming().hardLosses >= existing().hardLosses && incoming().hardLosses <= existing().hardLosses + 1 &&
+        (
+          (incoming().easyWins - existing().easyWins) +
+          (incoming().easyLosses - existing().easyLosses) +
+          (incoming().mediumWins - existing().mediumWins) +
+          (incoming().mediumLosses - existing().mediumLosses) +
+          (incoming().hardWins - existing().hardWins) +
+          (incoming().hardLosses - existing().hardLosses)
+        ) == 1;
+    }
+
+    // --- 1. PLAYER PROFILES ---
+    match /playerProfiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        incoming().userId == request.auth.uid &&
+        incoming().keys().hasAll([
+          'userId', 'displayName',
+          'easyRating', 'easyWins', 'easyLosses',
+          'mediumRating', 'mediumWins', 'mediumLosses',
+          'hardRating', 'hardWins', 'hardLosses',
+          'lastAppliedMatchId', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'displayName',
+          'easyRating', 'easyWins', 'easyLosses',
+          'mediumRating', 'mediumWins', 'mediumLosses',
+          'hardRating', 'hardWins', 'hardLosses',
+          'lastAppliedMatchId', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidPlayerProfile(incoming()) &&
+        incoming().easyRating == 1200 &&
+        incoming().mediumRating == 1200 &&
+        incoming().hardRating == 1200 &&
+        incoming().easyWins == 0 && incoming().easyLosses == 0 &&
+        incoming().mediumWins == 0 && incoming().mediumLosses == 0 &&
+        incoming().hardWins == 0 && incoming().hardLosses == 0 &&
+        incoming().lastAppliedMatchId == '';
+
+      allow update: if isSignedIn() &&
+        isValidId(userId) &&
+        isValidPlayerProfile(incoming()) &&
+        request.auth.uid == userId &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt && (
+          // Action 1: Sync display name only
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']) ||
+          // Action 2: Apply single completed match Elo update
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'easyRating', 'easyWins', 'easyLosses',
+              'mediumRating', 'mediumWins', 'mediumLosses',
+              'hardRating', 'hardWins', 'hardLosses',
+              'lastAppliedMatchId', 'updatedAt'
+            ]) &&
+            incoming().lastAppliedMatchId.size() > 0 &&
+            incoming().lastAppliedMatchId != existing().lastAppliedMatchId &&
+            isValidProfileRatingDelta() &&
+            isCompletedMatchParticipantAnyDiff(incoming().lastAppliedMatchId)
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // --- 2. PER-LEVEL LEADERBOARDS ---
+    match /leaderboards/{difficulty}/entries/{userId} {
+      allow get: if isSignedIn() && isValidDifficulty(difficulty) && isValidId(userId);
+      allow list: if isSignedIn() && isValidDifficulty(difficulty) && resource.data.rating >= 100;
+
+      allow create: if isSignedIn() &&
+        isValidDifficulty(difficulty) &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        incoming().userId == request.auth.uid &&
+        incoming().difficulty == difficulty &&
+        incoming().keys().hasAll([
+          'userId', 'displayName', 'difficulty',
+          'rating', 'wins', 'losses',
+          'lastAppliedMatchId', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'displayName', 'difficulty',
+          'rating', 'wins', 'losses',
+          'lastAppliedMatchId', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidLeaderboardEntry(incoming()) &&
+        incoming().rating == 1200 &&
+        incoming().wins == 0 &&
+        incoming().losses == 0 &&
+        incoming().lastAppliedMatchId == '';
+
+      allow update: if isSignedIn() &&
+        isValidDifficulty(difficulty) &&
+        isValidId(userId) &&
+        isValidLeaderboardEntry(incoming()) &&
+        request.auth.uid == userId &&
+        incoming().userId == existing().userId &&
+        incoming().difficulty == existing().difficulty &&
+        incoming().createdAt == existing().createdAt && (
+          // Action 1: Sync display name
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']) ||
+          // Action 2: Apply single completed match result for this difficulty
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'rating', 'wins', 'losses', 'lastAppliedMatchId', 'updatedAt'
+            ]) &&
+            incoming().lastAppliedMatchId.size() > 0 &&
+            incoming().lastAppliedMatchId != existing().lastAppliedMatchId &&
+            math.abs(incoming().rating - existing().rating) <= 40 &&
+            incoming().wins >= existing().wins && incoming().wins <= existing().wins + 1 &&
+            incoming().losses >= existing().losses && incoming().losses <= existing().losses + 1 &&
+            (incoming().wins - existing().wins) + (incoming().losses - existing().losses) == 1 &&
+            isCompletedMatchParticipant(incoming().lastAppliedMatchId, difficulty)
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // --- 3. PER-LEVEL MATCHMAKING QUEUES ---
+    match /queues/{difficulty}/players/{userId} {
+      allow get: if isSignedIn() &&
+        isValidDifficulty(difficulty) &&
+        isValidId(userId) &&
+        (request.auth.uid == userId || resource.data.status == 'waiting');
+
+      allow list: if isSignedIn() &&
+        isValidDifficulty(difficulty) &&
+        resource.data.status == 'waiting';
+
+      allow create: if isSignedIn() &&
+        isValidDifficulty(difficulty) &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        incoming().userId == request.auth.uid &&
+        incoming().difficulty == difficulty &&
+        incoming().status == 'waiting' &&
+        incoming().matchId == '' &&
+        incoming().keys().hasAll([
+          'userId', 'displayName', 'difficulty', 'rating',
+          'status', 'matchId', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'displayName', 'difficulty', 'rating',
+          'status', 'matchId', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidQueueEntry(incoming());
+
+      allow update: if isSignedIn() &&
+        isValidDifficulty(difficulty) &&
+        isValidId(userId) &&
+        isValidQueueEntry(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().difficulty == existing().difficulty &&
+        incoming().createdAt == existing().createdAt && (
+          // Action 1: Owner heartbeat while waiting
+          (
+            request.auth.uid == userId &&
+            existing().status == 'waiting' &&
+            incoming().status == 'waiting' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['updatedAt'])
+          ) ||
+          // Action 2: Owner re-entering queue
+          (
+            request.auth.uid == userId &&
+            incoming().status == 'waiting' &&
+            incoming().matchId == '' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'rating', 'status', 'matchId', 'updatedAt'])
+          ) ||
+          // Action 3: Atomic match pairing claim (verified via existsAfter + getAfter on created match)
+          (
+            existing().status == 'waiting' &&
+            incoming().status == 'matched' &&
+            isValidId(incoming().matchId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'matchId', 'updatedAt']) &&
+            existsAfter(/databases/$(database)/documents/matches/$(incoming().matchId)) &&
+            getAfter(/databases/$(database)/documents/matches/$(incoming().matchId)).data.status == 'active' &&
+            getAfter(/databases/$(database)/documents/matches/$(incoming().matchId)).data.difficulty == difficulty &&
+            (
+              getAfter(/databases/$(database)/documents/matches/$(incoming().matchId)).data.player1Id == request.auth.uid ||
+              getAfter(/databases/$(database)/documents/matches/$(incoming().matchId)).data.player2Id == request.auth.uid
+            ) &&
+            (
+              getAfter(/databases/$(database)/documents/matches/$(incoming().matchId)).data.player1Id == userId ||
+              getAfter(/databases/$(database)/documents/matches/$(incoming().matchId)).data.player2Id == userId
+            )
+          )
+        );
+
+      allow delete: if isSignedIn() &&
+        isValidDifficulty(difficulty) &&
+        isValidId(userId) &&
+        request.auth.uid == userId;
+    }
+
+    // --- 4. LIVE 1V1 MATCHES ---
+    match /matches/{matchId} {
+      allow get: if isSignedIn() &&
+        isValidId(matchId) &&
+        (resource.data.player1Id == request.auth.uid || resource.data.player2Id == request.auth.uid);
+
+      allow list: if isSignedIn() &&
+        (resource.data.player1Id == request.auth.uid || resource.data.player2Id == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+        isValidId(matchId) &&
+        (incoming().player1Id == request.auth.uid || incoming().player2Id == request.auth.uid) &&
+        incoming().keys().hasAll([
+          'difficulty',
+          'player1Id', 'player2Id',
+          'player1Name', 'player2Name',
+          'player1Rating', 'player2Rating',
+          'puzzleDigits', 'solutionDigits', 'editableCount',
+          'status',
+          'player1Solved', 'player2Solved',
+          'player1Mistakes', 'player2Mistakes',
+          'winnerId', 'finishReason', 'winnerTimeSeconds',
+          'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'difficulty',
+          'player1Id', 'player2Id',
+          'player1Name', 'player2Name',
+          'player1Rating', 'player2Rating',
+          'puzzleDigits', 'solutionDigits', 'editableCount',
+          'status',
+          'player1Solved', 'player2Solved',
+          'player1Mistakes', 'player2Mistakes',
+          'winnerId', 'finishReason', 'winnerTimeSeconds',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidOnlineMatch(incoming()) &&
+        incoming().status == 'active' &&
+        incoming().player1Solved == 0 &&
+        incoming().player2Solved == 0 &&
+        incoming().player1Mistakes == 0 &&
+        incoming().player2Mistakes == 0 &&
+        incoming().winnerId == '' &&
+        incoming().finishReason == '' &&
+        incoming().winnerTimeSeconds == 0;
+
+      // Terminal State Locking: updates strictly permitted ONLY while existing().status == 'active'.
+      allow update: if isSignedIn() &&
+        isValidId(matchId) &&
+        isValidOnlineMatch(incoming()) &&
+        existing().status == 'active' &&
+        isMatchImmutablePreserved() && (
+          // Action 1: Player 1 live progress update
+          (
+            request.auth.uid == existing().player1Id &&
+            incoming().status == 'active' &&
+            incoming().winnerId == '' &&
+            incoming().finishReason == '' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['player1Solved', 'player1Mistakes', 'updatedAt'])
+          ) ||
+          // Action 2: Player 2 live progress update
+          (
+            request.auth.uid == existing().player2Id &&
+            incoming().status == 'active' &&
+            incoming().winnerId == '' &&
+            incoming().finishReason == '' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['player2Solved', 'player2Mistakes', 'updatedAt'])
+          ) ||
+          // Action 3: Player 1 concludes match (win by solving first, or loss via 3 mistakes / forfeit)
+          (
+            request.auth.uid == existing().player1Id &&
+            incoming().status == 'completed' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'player1Solved', 'player1Mistakes',
+              'status', 'winnerId', 'finishReason', 'winnerTimeSeconds', 'updatedAt'
+            ]) && (
+              (
+                incoming().finishReason == 'solved' &&
+                incoming().winnerId == existing().player1Id &&
+                incoming().player1Solved == existing().editableCount
+              ) || (
+                incoming().finishReason == 'mistakes' &&
+                incoming().winnerId == existing().player2Id &&
+                incoming().player1Mistakes == 3
+              ) || (
+                incoming().finishReason == 'forfeit' &&
+                incoming().winnerId == existing().player2Id
+              )
+            )
+          ) ||
+          // Action 4: Player 2 concludes match (win by solving first, or loss via 3 mistakes / forfeit)
+          (
+            request.auth.uid == existing().player2Id &&
+            incoming().status == 'completed' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'player2Solved', 'player2Mistakes',
+              'status', 'winnerId', 'finishReason', 'winnerTimeSeconds', 'updatedAt'
+            ]) && (
+              (
+                incoming().finishReason == 'solved' &&
+                incoming().winnerId == existing().player2Id &&
+                incoming().player2Solved == existing().editableCount
+              ) || (
+                incoming().finishReason == 'mistakes' &&
+                incoming().winnerId == existing().player1Id &&
+                incoming().player2Mistakes == 3
+              ) || (
+                incoming().finishReason == 'forfeit' &&
+                incoming().winnerId == existing().player1Id
+              )
+            )
+          )
+        );
+
+      allow delete: if false;
+    }
+  }
+}
