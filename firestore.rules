@@ -64,6 +64,45 @@ service cloud.firestore {
       return uidA < uidB ? uidA + '__' + uidB : uidB + '__' + uidA;
     }
 
+    function blockDocId(blockerId, blockedId) {
+      return blockerId + '__' + blockedId;
+    }
+
+    function isInvitePairMember(pairId) {
+      let parts = pairId.split('__');
+      return parts.size() == 2 && (parts[0] == request.auth.uid || parts[1] == request.auth.uid);
+    }
+
+    function isPairBlocked(uidA, uidB) {
+      return exists(/databases/$(database)/documents/blocks/$(blockDocId(uidA, uidB))) ||
+        exists(/databases/$(database)/documents/blocks/$(blockDocId(uidB, uidA)));
+    }
+
+    function isAcceptedFriends(pairId) {
+      let f = get(/databases/$(database)/documents/friendships/$(pairId)).data;
+      return exists(/databases/$(database)/documents/friendships/$(pairId)) &&
+        f.status == 'accepted' &&
+        request.auth.uid in f.participantIds;
+    }
+
+    function isConversationUpdatedForMessage(pairId, messageId, senderId) {
+      let c = getAfter(/databases/$(database)/documents/conversations/$(pairId)).data;
+      return existsAfter(/databases/$(database)/documents/conversations/$(pairId)) &&
+        c.lastMessageId == messageId &&
+        c.lastMessageSenderId == senderId &&
+        c.lastMessageAt <= request.time;
+    }
+
+    function isInviteNotExpired(invData) {
+      return invData.createdAt is timestamp &&
+        invData.createdAt + duration.value(10, 'm') > request.time;
+    }
+
+    function isInviteExpired(invData) {
+      return invData.createdAt is timestamp &&
+        invData.createdAt + duration.value(10, 'm') <= request.time;
+    }
+
     function isValidRating(rating) {
       return rating is int && rating >= 100 && rating <= 4000;
     }
@@ -132,11 +171,12 @@ service cloud.firestore {
       return isValidId(incoming().inviteId) &&
         incoming().inviteId == expectedPairId(incoming().player1Id, incoming().player2Id) &&
         invBefore.status == 'pending' &&
-        invBefore.expiresAt > request.time &&
+        isInviteNotExpired(invBefore) &&
         invBefore.senderId == incoming().player1Id &&
         invBefore.recipientId == incoming().player2Id &&
         invBefore.recipientId == request.auth.uid &&
         invBefore.difficulty == incoming().difficulty &&
+        !isPairBlocked(incoming().player1Id, incoming().player2Id) &&
         invAfter.status == 'accepted' &&
         invAfter.matchId == matchId;
     }
@@ -201,6 +241,89 @@ service cloud.firestore {
         isValidDisplayName(data.displayName) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFriendship(data) {
+      return isValidId(data.user1Id) &&
+        isValidId(data.user2Id) &&
+        data.user1Id < data.user2Id &&
+        data.participantIds is list &&
+        data.participantIds.size() == 2 &&
+        data.participantIds[0] == data.user1Id &&
+        data.participantIds[1] == data.user2Id &&
+        (data.requesterId == data.user1Id || data.requesterId == data.user2Id) &&
+        isValidDisplayName(data.user1DisplayName) &&
+        isValidOptionalUsername(data.user1Username) &&
+        isValidDisplayName(data.user2DisplayName) &&
+        isValidOptionalUsername(data.user2Username) &&
+        data.status in ['pending', 'accepted', 'declined', 'cancelled'] &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidUserBlock(data) {
+      return isValidId(data.blockerId) &&
+        isValidId(data.blockedId) &&
+        data.blockerId != data.blockedId &&
+        data.participantIds is list &&
+        data.participantIds.size() == 2 &&
+        data.participantIds[0] == data.blockerId &&
+        data.participantIds[1] == data.blockedId &&
+        isValidDisplayName(data.blockedDisplayName) &&
+        isValidOptionalUsername(data.blockedUsername) &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidUserReport(data) {
+      return isValidId(data.reporterId) &&
+        isValidId(data.reportedUserId) &&
+        data.reporterId != data.reportedUserId &&
+        isValidDisplayName(data.reportedDisplayName) &&
+        isValidOptionalUsername(data.reportedUsername) &&
+        data.conversationId is string && data.conversationId.size() <= 128 &&
+        data.messageId is string && data.messageId.size() <= 128 &&
+        data.messageExcerpt is string && data.messageExcerpt.size() <= 200 &&
+        data.reason in ['harassment', 'spam', 'inappropriate', 'cheating', 'other'] &&
+        data.details is string && data.details.size() <= 500 &&
+        data.status == 'open' &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidConversation(data) {
+      return isValidId(data.user1Id) &&
+        isValidId(data.user2Id) &&
+        data.user1Id < data.user2Id &&
+        data.participantIds is list &&
+        data.participantIds.size() == 2 &&
+        data.participantIds[0] == data.user1Id &&
+        data.participantIds[1] == data.user2Id &&
+        isValidDisplayName(data.user1DisplayName) &&
+        isValidOptionalUsername(data.user1Username) &&
+        isValidDisplayName(data.user2DisplayName) &&
+        isValidOptionalUsername(data.user2Username) &&
+        isValidId(data.lastMessageId) &&
+        data.lastMessageText is string &&
+        data.lastMessageText.trim().size() >= 1 &&
+        data.lastMessageText.size() <= 200 &&
+        (data.lastMessageSenderId == data.user1Id || data.lastMessageSenderId == data.user2Id) &&
+        isValidTimestamp(data.lastMessageAt) &&
+        isValidCounter(data.user1UnreadCount) &&
+        isValidCounter(data.user2UnreadCount) &&
+        (!('user1LastSentAt' in data) || isValidTimestamp(data.user1LastSentAt)) &&
+        (!('user2LastSentAt' in data) || isValidTimestamp(data.user2LastSentAt)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidChatMessage(data) {
+      return isValidId(data.conversationId) &&
+        isValidId(data.senderId) &&
+        isValidId(data.recipientId) &&
+        data.senderId != data.recipientId &&
+        data.text is string &&
+        data.text.trim().size() >= 1 &&
+        data.text.size() <= 500 &&
+        isValidTimestamp(data.createdAt);
     }
 
     function isValidFriendInvite(data) {
@@ -399,11 +522,285 @@ service cloud.firestore {
         isProfileNotPointingToUsernameAfter(username);
     }
 
-    // --- 3. PRIVATE FRIEND INVITES (DETERMINISTIC PAIR ID PREVENTS DUPLICATES) ---
-    match /friendInvites/{inviteId} {
+    // --- 3. EXPLICIT FRIENDSHIPS (ONLY ACCEPTED FRIENDS CAN MESSAGE) ---
+    match /friendships/{pairId} {
+      allow get: if isSignedIn() && isValidId(pairId) && (
+        (resource == null && isInvitePairMember(pairId)) ||
+        (resource != null && request.auth.uid in resource.data.participantIds)
+      );
+
+      allow list: if isSignedIn() && request.auth.uid in resource.data.participantIds;
+
+      allow create: if isSignedIn() &&
+        isValidId(pairId) &&
+        pairId == expectedPairId(incoming().user1Id, incoming().user2Id) &&
+        incoming().requesterId == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().keys().hasAll([
+          'user1Id', 'user2Id', 'participantIds', 'requesterId',
+          'user1DisplayName', 'user1Username', 'user2DisplayName', 'user2Username',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'user1Id', 'user2Id', 'participantIds', 'requesterId',
+          'user1DisplayName', 'user1Username', 'user2DisplayName', 'user2Username',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidFriendship(incoming()) &&
+        !isPairBlocked(incoming().user1Id, incoming().user2Id);
+
+      allow update: if isSignedIn() &&
+        isValidId(pairId) &&
+        request.auth.uid in existing().participantIds &&
+        incoming().user1Id == existing().user1Id &&
+        incoming().user2Id == existing().user2Id &&
+        incoming().participantIds == existing().participantIds &&
+        incoming().createdAt == existing().createdAt &&
+        isValidFriendship(incoming()) && (
+          // Action 1: Recipient accepts pending friend request (blocked pairs rejected)
+          (
+            incoming().status == 'accepted' &&
+            existing().status == 'pending' &&
+            request.auth.uid != existing().requesterId &&
+            incoming().requesterId == existing().requesterId &&
+            !isPairBlocked(existing().user1Id, existing().user2Id) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'user1DisplayName', 'user1Username', 'user2DisplayName', 'user2Username', 'updatedAt'
+            ])
+          ) ||
+          // Action 2: Recipient declines pending friend request
+          (
+            incoming().status == 'declined' &&
+            existing().status == 'pending' &&
+            request.auth.uid != existing().requesterId &&
+            incoming().requesterId == existing().requesterId &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) ||
+          // Action 3: Requester cancels pending request OR either friend unfriends / revokes on block
+          (
+            incoming().status == 'cancelled' &&
+            incoming().requesterId == existing().requesterId &&
+            (
+              (existing().status == 'pending' && request.auth.uid == existing().requesterId) ||
+              existing().status == 'accepted'
+            ) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) ||
+          // Action 4: Re-request after declined or cancelled (blocked pairs rejected)
+          (
+            incoming().status == 'pending' &&
+            existing().status in ['declined', 'cancelled'] &&
+            incoming().requesterId == request.auth.uid &&
+            !isPairBlocked(existing().user1Id, existing().user2Id) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'requesterId', 'user1DisplayName', 'user1Username', 'user2DisplayName', 'user2Username', 'status', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // --- 4. USER BLOCKS (STOPS MESSAGES, FRIEND REQUESTS & GAME INVITES) ---
+    match /blocks/{blockId} {
+      allow get: if isSignedIn() && isValidId(blockId) && (
+        (resource == null && isInvitePairMember(blockId)) ||
+        (resource != null && request.auth.uid in resource.data.participantIds)
+      );
+
+      allow list: if isSignedIn() && request.auth.uid in resource.data.participantIds;
+
+      allow create: if isSignedIn() &&
+        isValidId(blockId) &&
+        blockId == blockDocId(incoming().blockerId, incoming().blockedId) &&
+        incoming().blockerId == request.auth.uid &&
+        incoming().keys().hasAll([
+          'blockerId', 'blockedId', 'participantIds',
+          'blockedDisplayName', 'blockedUsername', 'createdAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'blockerId', 'blockedId', 'participantIds',
+          'blockedDisplayName', 'blockedUsername', 'createdAt'
+        ]) &&
+        isValidUserBlock(incoming());
+
+      allow update: if false;
+
+      allow delete: if isSignedIn() &&
+        isValidId(blockId) &&
+        existing().blockerId == request.auth.uid;
+    }
+
+    // --- 5. ABUSE REPORTS (APPEND-ONLY, PRIVATE TO REPORTER) ---
+    match /reports/{reportId} {
       allow get: if isSignedIn() &&
-        isValidId(inviteId) &&
-        (resource.data.senderId == request.auth.uid || resource.data.recipientId == request.auth.uid);
+        isValidId(reportId) &&
+        resource != null &&
+        resource.data.reporterId == request.auth.uid;
+
+      allow list: if isSignedIn() && resource.data.reporterId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+        isValidId(reportId) &&
+        incoming().reporterId == request.auth.uid &&
+        incoming().keys().hasAll([
+          'reporterId', 'reportedUserId', 'reportedDisplayName', 'reportedUsername',
+          'conversationId', 'messageId', 'messageExcerpt',
+          'reason', 'details', 'status', 'createdAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'reporterId', 'reportedUserId', 'reportedDisplayName', 'reportedUsername',
+          'conversationId', 'messageId', 'messageExcerpt',
+          'reason', 'details', 'status', 'createdAt'
+        ]) &&
+        isValidUserReport(incoming());
+
+      allow update, delete: if false;
+    }
+
+    // --- 6. PRIVATE 1-ON-1 CHAT CONVERSATIONS & MESSAGES SUBCOLLECTION ---
+    match /conversations/{pairId} {
+      allow get: if isSignedIn() && isValidId(pairId) && (
+        (resource == null && isInvitePairMember(pairId)) ||
+        (resource != null && request.auth.uid in resource.data.participantIds)
+      );
+
+      allow list: if isSignedIn() && request.auth.uid in resource.data.participantIds;
+
+      allow create: if isSignedIn() &&
+        isValidId(pairId) &&
+        pairId == expectedPairId(incoming().user1Id, incoming().user2Id) &&
+        request.auth.uid in incoming().participantIds &&
+        incoming().lastMessageSenderId == request.auth.uid &&
+        incoming().keys().hasAll([
+          'user1Id', 'user2Id', 'participantIds',
+          'user1DisplayName', 'user1Username', 'user2DisplayName', 'user2Username',
+          'lastMessageId', 'lastMessageText', 'lastMessageSenderId', 'lastMessageAt',
+          'user1UnreadCount', 'user2UnreadCount', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'user1Id', 'user2Id', 'participantIds',
+          'user1DisplayName', 'user1Username', 'user2DisplayName', 'user2Username',
+          'lastMessageId', 'lastMessageText', 'lastMessageSenderId', 'lastMessageAt',
+          'user1UnreadCount', 'user2UnreadCount',
+          'user1LastSentAt', 'user2LastSentAt',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidConversation(incoming()) &&
+        isAcceptedFriends(pairId) &&
+        !isPairBlocked(incoming().user1Id, incoming().user2Id) &&
+        (
+          (
+            request.auth.uid == incoming().user1Id &&
+            incoming().user1UnreadCount == 0 &&
+            incoming().user2UnreadCount == 1 &&
+            ('user1LastSentAt' in incoming()) &&
+            !('user2LastSentAt' in incoming())
+          ) || (
+            request.auth.uid == incoming().user2Id &&
+            incoming().user2UnreadCount == 0 &&
+            incoming().user1UnreadCount == 1 &&
+            ('user2LastSentAt' in incoming()) &&
+            !('user1LastSentAt' in incoming())
+          )
+        ) &&
+        existsAfter(/databases/$(database)/documents/conversations/$(pairId)/messages/$(incoming().lastMessageId));
+
+      allow update: if isSignedIn() &&
+        isValidId(pairId) &&
+        request.auth.uid in existing().participantIds &&
+        incoming().user1Id == existing().user1Id &&
+        incoming().user2Id == existing().user2Id &&
+        incoming().participantIds == existing().participantIds &&
+        incoming().createdAt == existing().createdAt &&
+        isValidConversation(incoming()) && (
+          // Action 1: Participant marks own unread count as 0
+          (
+            request.auth.uid == existing().user1Id &&
+            incoming().user1UnreadCount == 0 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['user1UnreadCount', 'updatedAt'])
+          ) ||
+          (
+            request.auth.uid == existing().user2Id &&
+            incoming().user2UnreadCount == 0 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['user2UnreadCount', 'updatedAt'])
+          ) ||
+          // Action 2: User 1 sends a new message (accepted friends only, not blocked, 1s server rate limit)
+          (
+            request.auth.uid == existing().user1Id &&
+            incoming().lastMessageSenderId == existing().user1Id &&
+            incoming().lastMessageId != existing().lastMessageId &&
+            incoming().user1UnreadCount == 0 &&
+            incoming().user2UnreadCount == existing().user2UnreadCount + 1 &&
+            ('user1LastSentAt' in incoming()) &&
+            (!('user1LastSentAt' in existing()) || request.time >= existing().user1LastSentAt + duration.value(1, 's')) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'lastMessageId', 'lastMessageText', 'lastMessageSenderId', 'lastMessageAt',
+              'user1UnreadCount', 'user2UnreadCount', 'user1LastSentAt',
+              'user1DisplayName', 'user1Username', 'updatedAt'
+            ]) &&
+            isAcceptedFriends(pairId) &&
+            !isPairBlocked(existing().user1Id, existing().user2Id) &&
+            existsAfter(/databases/$(database)/documents/conversations/$(pairId)/messages/$(incoming().lastMessageId))
+          ) ||
+          // Action 3: User 2 sends a new message (accepted friends only, not blocked, 1s server rate limit)
+          (
+            request.auth.uid == existing().user2Id &&
+            incoming().lastMessageSenderId == existing().user2Id &&
+            incoming().lastMessageId != existing().lastMessageId &&
+            incoming().user2UnreadCount == 0 &&
+            incoming().user1UnreadCount == existing().user1UnreadCount + 1 &&
+            ('user2LastSentAt' in incoming()) &&
+            (!('user2LastSentAt' in existing()) || request.time >= existing().user2LastSentAt + duration.value(1, 's')) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'lastMessageId', 'lastMessageText', 'lastMessageSenderId', 'lastMessageAt',
+              'user1UnreadCount', 'user2UnreadCount', 'user2LastSentAt',
+              'user2DisplayName', 'user2Username', 'updatedAt'
+            ]) &&
+            isAcceptedFriends(pairId) &&
+            !isPairBlocked(existing().user1Id, existing().user2Id) &&
+            existsAfter(/databases/$(database)/documents/conversations/$(pairId)/messages/$(incoming().lastMessageId))
+          )
+        );
+
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow get: if isSignedIn() &&
+          isValidId(pairId) &&
+          isValidId(messageId) &&
+          isInvitePairMember(pairId) &&
+          (isAcceptedFriends(pairId) || exists(/databases/$(database)/documents/conversations/$(pairId)));
+
+        allow list: if isSignedIn() &&
+          isValidId(pairId) &&
+          isInvitePairMember(pairId) &&
+          (isAcceptedFriends(pairId) || exists(/databases/$(database)/documents/conversations/$(pairId)));
+
+        allow create: if isSignedIn() &&
+          isValidId(pairId) &&
+          isValidId(messageId) &&
+          incoming().conversationId == pairId &&
+          incoming().senderId == request.auth.uid &&
+          incoming().recipientId != request.auth.uid &&
+          pairId == expectedPairId(incoming().senderId, incoming().recipientId) &&
+          incoming().keys().hasAll(['conversationId', 'senderId', 'recipientId', 'text', 'createdAt']) &&
+          incoming().keys().hasOnly(['conversationId', 'senderId', 'recipientId', 'text', 'createdAt']) &&
+          isValidChatMessage(incoming()) &&
+          isAcceptedFriends(pairId) &&
+          !isPairBlocked(incoming().senderId, incoming().recipientId) &&
+          isConversationUpdatedForMessage(pairId, messageId, incoming().senderId);
+
+        allow update, delete: if false;
+      }
+    }
+
+    // --- 7. PRIVATE FRIEND INVITES (DETERMINISTIC PAIR ID PREVENTS DUPLICATES) ---
+    match /friendInvites/{inviteId} {
+      allow get: if isSignedIn() && isValidId(inviteId) && (
+        (resource == null && isInvitePairMember(inviteId)) ||
+        (resource != null && (resource.data.senderId == request.auth.uid || resource.data.recipientId == request.auth.uid))
+      );
 
       allow list: if isSignedIn() &&
         (resource.data.senderId == request.auth.uid || resource.data.recipientId == request.auth.uid);
@@ -426,8 +823,7 @@ service cloud.firestore {
           'difficulty', 'status', 'matchId', 'expiresAt', 'createdAt', 'updatedAt'
         ]) &&
         isValidFriendInvite(incoming()) &&
-        incoming().expiresAt > request.time &&
-        incoming().expiresAt <= request.time + duration.value(20, 'm') &&
+        !isPairBlocked(incoming().senderId, incoming().recipientId) &&
         isRecipientUsernameOwned(incoming().recipientUsername, incoming().recipientId);
 
       allow update: if isSignedIn() &&
@@ -455,7 +851,7 @@ service cloud.firestore {
             incoming().status == 'expired' &&
             (request.auth.uid == existing().senderId || request.auth.uid == existing().recipientId) &&
             existing().status == 'pending' &&
-            existing().expiresAt <= request.time &&
+            isInviteExpired(existing()) &&
             incoming().matchId == '' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
           ) ||
@@ -464,11 +860,12 @@ service cloud.firestore {
             incoming().status == 'accepted' &&
             request.auth.uid == existing().recipientId &&
             existing().status == 'pending' &&
-            existing().expiresAt > request.time &&
+            isInviteNotExpired(existing()) &&
+            !isPairBlocked(existing().senderId, existing().recipientId) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'matchId', 'updatedAt']) &&
             isValidAcceptedFriendlyMatch(incoming().matchId, inviteId)
           ) ||
-          // Action 5: Re-invite on existing pair ONLY when previous invite is terminal or expired (and not in an active friendly match)
+          // Action 5: Re-invite on existing pair ONLY when previous invite is terminal or expired and not blocked
           (
             incoming().status == 'pending' &&
             incoming().senderId == request.auth.uid &&
@@ -479,16 +876,15 @@ service cloud.firestore {
             ) &&
             (
               existing().status in ['declined', 'cancelled', 'expired'] ||
-              (existing().status == 'pending' && existing().expiresAt <= request.time) ||
+              (existing().status == 'pending' && isInviteExpired(existing())) ||
               (existing().status == 'accepted' && isPreviousInviteMatchFinished())
             ) &&
-            incoming().expiresAt > request.time &&
-            incoming().expiresAt <= request.time + duration.value(20, 'm') &&
             incoming().keys().hasOnly([
               'senderId', 'senderDisplayName', 'senderUsername',
               'recipientId', 'recipientDisplayName', 'recipientUsername',
               'difficulty', 'status', 'matchId', 'expiresAt', 'createdAt', 'updatedAt'
             ]) &&
+            !isPairBlocked(incoming().senderId, incoming().recipientId) &&
             isRecipientUsernameOwned(incoming().recipientUsername, incoming().recipientId)
           )
         );
@@ -496,7 +892,7 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // --- 4. PER-LEVEL RANKED LEADERBOARDS (NO PII, NO FRIENDLY MATCH UPDATES) ---
+    // --- 8. PER-LEVEL RANKED LEADERBOARDS (NO PII, NO FRIENDLY MATCH UPDATES, NO MESSAGES) ---
     match /leaderboards/{difficulty}/entries/{userId} {
       allow get: if isSignedIn() && isValidDifficulty(difficulty) && isValidId(userId);
       allow list: if isSignedIn() && isValidDifficulty(difficulty) && resource.data.rating >= 100;
@@ -531,9 +927,7 @@ service cloud.firestore {
         incoming().difficulty == existing().difficulty &&
         incoming().createdAt == existing().createdAt &&
         isValidLeaderboardEntry(incoming()) && (
-          // Action 1: Sync public displayName / username
           incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'username', 'updatedAt']) ||
-          // Action 2: Apply single completed RANKED match result for this difficulty
           (
             incoming().lastAppliedMatchId.size() > 0 &&
             incoming().lastAppliedMatchId != existing().lastAppliedMatchId &&
@@ -551,12 +945,12 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // --- 5. PER-LEVEL RANKED MATCHMAKING QUEUES ---
+    // --- 9. PER-LEVEL RANKED MATCHMAKING QUEUES ---
     match /queues/{difficulty}/players/{userId} {
       allow get: if isSignedIn() &&
         isValidDifficulty(difficulty) &&
         isValidId(userId) &&
-        (request.auth.uid == userId || resource.data.status == 'waiting');
+        (request.auth.uid == userId || (resource != null && resource.data.status == 'waiting'));
 
       allow list: if isSignedIn() &&
         isValidDifficulty(difficulty) &&
@@ -587,21 +981,18 @@ service cloud.firestore {
         incoming().difficulty == existing().difficulty &&
         incoming().createdAt == existing().createdAt &&
         isValidQueueEntry(incoming()) && (
-          // Action 1: Owner heartbeat while waiting
           (
             incoming().status == 'waiting' &&
             request.auth.uid == userId &&
             existing().status == 'waiting' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['updatedAt'])
           ) ||
-          // Action 2: Owner re-entering queue
           (
             incoming().status == 'waiting' &&
             request.auth.uid == userId &&
             incoming().matchId == '' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'rating', 'status', 'matchId', 'updatedAt'])
           ) ||
-          // Action 3: Atomic ranked match pairing claim
           (
             incoming().status == 'matched' &&
             existing().status == 'waiting' &&
@@ -616,10 +1007,11 @@ service cloud.firestore {
         request.auth.uid == userId;
     }
 
-    // --- 6. LIVE 1V1 MATCHES (RANKED & FRIENDLY, STRICT PROVENANCE & TERMINAL LOCKING) ---
+    // --- 10. LIVE 1V1 MATCHES (RANKED & FRIENDLY, STRICT PROVENANCE & TERMINAL LOCKING) ---
     match /matches/{matchId} {
       allow get: if isSignedIn() &&
         isValidId(matchId) &&
+        resource != null &&
         (resource.data.player1Id == request.auth.uid || resource.data.player2Id == request.auth.uid);
 
       allow list: if isSignedIn() &&
@@ -673,7 +1065,6 @@ service cloud.firestore {
         existing().status == 'active' &&
         isMatchImmutablePreserved() &&
         isValidOnlineMatch(incoming()) && (
-          // Action 1: Player 1 live progress update
           (
             incoming().status == 'active' &&
             request.auth.uid == existing().player1Id &&
@@ -681,7 +1072,6 @@ service cloud.firestore {
             incoming().finishReason == '' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['player1Solved', 'player1Mistakes', 'updatedAt'])
           ) ||
-          // Action 2: Player 2 live progress update
           (
             incoming().status == 'active' &&
             request.auth.uid == existing().player2Id &&
@@ -689,7 +1079,6 @@ service cloud.firestore {
             incoming().finishReason == '' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['player2Solved', 'player2Mistakes', 'updatedAt'])
           ) ||
-          // Action 3: Player 1 concludes match
           (
             incoming().status == 'completed' &&
             request.auth.uid == existing().player1Id &&
@@ -711,7 +1100,6 @@ service cloud.firestore {
               )
             )
           ) ||
-          // Action 4: Player 2 concludes match
           (
             incoming().status == 'completed' &&
             request.auth.uid == existing().player2Id &&

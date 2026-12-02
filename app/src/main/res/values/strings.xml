@@ -191,4 +191,66 @@
     <string name="friends_expires_in">Expires in %1$s</string>
     <string name="friends_expired_caption">This invite expired and can no longer be accepted.</string>
     <string name="friends_unranked_badge">Friendly • Unranked</string>
+
+    <!-- Chat Navigation & Conversations -->
+    <string name="nav_chat">Chat</string>
+    <string name="chat_title">Chat</string>
+    <string name="chat_subtitle">Private messages with accepted friends</string>
+    <string name="chat_empty_title">No Conversations Yet</string>
+    <string name="chat_empty_body">Accept a friend request in the Friends tab to start private 1-on-1 conversations.</string>
+    <string name="chat_empty_cta">Go to Friends</string>
+    <string name="chat_start_conversation_preview">No messages yet — tap to say hello</string>
+    <string name="chat_you_prefix">You: %1$s</string>
+    <string name="chat_offline_banner">You are offline. Cached messages remain visible — reconnect to send new messages.</string>
+    <string name="chat_new_conversation_title">Start chatting with %1$s</string>
+    <string name="chat_new_conversation_body">Messages here are private between the two of you and never appear on leaderboards.</string>
+    <string name="chat_composer_placeholder">Write a private message…</string>
+    <string name="chat_char_count">%1$d / %2$d</string>
+    <string name="chat_cd_back">Back to conversations</string>
+    <string name="chat_cd_send">Send message</string>
+    <string name="chat_cd_more_options">Conversation safety options</string>
+    <string name="chat_cd_report_message">Report message</string>
+    <string name="chat_status_sending">Sending…</string>
+    <string name="chat_status_sent">Sent</string>
+    <string name="chat_status_failed">Failed</string>
+    <string name="chat_action_retry">Retry</string>
+    <string name="chat_blocked_by_me_banner">You blocked %1$s. New messages and invites are disabled.</string>
+    <string name="chat_blocked_by_other_banner">Messaging is unavailable because this user has blocked communication.</string>
+    <string name="chat_not_friends_banner">Only accepted friends can send direct messages.</string>
+    <string name="chat_blocked_badge">Blocked</string>
+    <string name="chat_loading_messages">Loading messages…</string>
+    <string name="chat_blocked_users_button">Blocked (%1$d)</string>
+    <string name="chat_blocked_users_title">Blocked Players</string>
+    <string name="chat_blocked_users_empty">You have not blocked any players.</string>
+
+    <!-- Friendships & Safety Controls -->
+    <string name="friendship_requests_section">Friend Requests</string>
+    <string name="friendship_accepted_section">Accepted Friends</string>
+    <string name="friendship_accepted_empty">No accepted friends yet. Search an exact @username above and tap Add Friend to unlock private Chat.</string>
+    <string name="friendship_action_add">Add Friend</string>
+    <string name="friendship_action_accept">Accept Friend</string>
+    <string name="friendship_action_decline">Decline</string>
+    <string name="friendship_action_cancel_request">Cancel Request</string>
+    <string name="friendship_action_unfriend">Unfriend</string>
+    <string name="friendship_action_message">Message</string>
+    <string name="friendship_badge_friends">Accepted Friends</string>
+    <string name="friendship_badge_pending_out">Request Sent</string>
+    <string name="friendship_badge_pending_in">Wants to be Friends</string>
+    <string name="friendship_game_invite_note">Game invites do not unlock Chat until a friend request is accepted.</string>
+    <string name="lookup_blocked_by_me">You blocked @%1$s. Unblock to allow friend requests, game invites, or messages.</string>
+    <string name="lookup_blocked_by_other">Invites, friend requests, and messages are blocked with @%1$s.</string>
+
+    <!-- Block & Report Dialogs -->
+    <string name="safety_action_block">Block Player</string>
+    <string name="safety_action_unblock">Unblock</string>
+    <string name="safety_action_report">Report</string>
+    <string name="safety_block_dialog_title">Block %1$s?</string>
+    <string name="safety_block_dialog_message">Blocking stops all new messages, friend requests, and game invites between you and %1$s, and ends any active friendship.</string>
+    <string name="safety_block_confirm">Block</string>
+    <string name="safety_report_dialog_title">Report %1$s</string>
+    <string name="safety_report_reason_label">Select a reason</string>
+    <string name="safety_report_details_label">Additional details (optional)</string>
+    <string name="safety_report_details_placeholder">Describe what happened…</string>
+    <string name="safety_report_submit">Submit Report</string>
+    <string name="safety_report_excerpt_label">Reported message:</string>
 </resources>

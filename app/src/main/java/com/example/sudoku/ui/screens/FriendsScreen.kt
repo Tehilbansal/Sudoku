@@ -29,8 +29,11 @@ import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.MailOutline
+import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.PersonSearch
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Send
@@ -47,6 +50,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,11 +66,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.sudoku.engine.Difficulty
+import com.example.sudoku.online.BlockTarget
+import com.example.sudoku.online.ChatUiState
 import com.example.sudoku.online.FriendInvite
 import com.example.sudoku.online.FriendsUiState
+import com.example.sudoku.online.Friendship
 import com.example.sudoku.online.LookupUiState
 import com.example.sudoku.online.PlayerProfile
+import com.example.sudoku.online.ReportTarget
 import com.example.sudoku.online.UiState
+import com.example.sudoku.online.UserBlock
+import com.example.sudoku.online.UsernameValidator
 import com.example.sudoku.ui.components.ToughnessPips
 import com.example.sudoku.ui.components.accentColor
 import com.example.sudoku.ui.components.containerColor
@@ -75,6 +88,9 @@ fun FriendsScreen(
     friendsUiState: FriendsUiState,
     incomingInvitesState: UiState<List<FriendInvite>>,
     outgoingInvitesState: UiState<List<FriendInvite>>,
+    friendshipsState: UiState<List<Friendship>>,
+    blocksState: UiState<List<UserBlock>>,
+    chatUiState: ChatUiState,
     currentProfile: PlayerProfile,
     nowMillis: Long,
     isOnline: Boolean,
@@ -88,11 +104,45 @@ fun FriendsScreen(
     onCancelInvite: (String) -> Unit,
     onMarkExpired: (String) -> Unit,
     onJoinActiveMatch: (String) -> Unit,
+    onSendFriendRequest: (userId: String, displayName: String, username: String) -> Unit,
+    onAcceptFriendRequest: (pairId: String) -> Unit,
+    onDeclineFriendRequest: (pairId: String) -> Unit,
+    onCancelOrRemoveFriendship: (pairId: String, isUnfriend: Boolean) -> Unit,
+    onOpenChat: (userId: String, displayName: String, username: String) -> Unit,
+    onRequestBlock: (BlockTarget) -> Unit,
+    onUnblockUser: (userId: String, displayName: String) -> Unit,
+    onRequestReport: (ReportTarget) -> Unit,
     onOpenProfileTab: () -> Unit,
     onDismissMessages: () -> Unit,
+    onDismissChatBanners: () -> Unit,
     onToggleTheme: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var showBlockedDialog by remember { mutableStateOf(false) }
+
+    val allFriendships = remember(friendshipsState) {
+        (friendshipsState as? UiState.Success)?.data.orEmpty()
+    }
+    val allBlocks = remember(blocksState) {
+        (blocksState as? UiState.Success)?.data.orEmpty()
+    }
+    val blockedByMe = remember(allBlocks, currentProfile.userId) {
+        allBlocks.filter { it.blockerId == currentProfile.userId }
+    }
+    val blockedUserIds = remember(allBlocks, currentProfile.userId) {
+        allBlocks.map { it.otherUserId(currentProfile.userId) }.toSet()
+    }
+    val pendingFriendRequests = remember(allFriendships, blockedUserIds, currentProfile.userId) {
+        allFriendships
+            .filter { it.isPending() && it.otherUserId(currentProfile.userId) !in blockedUserIds }
+            .sortedByDescending { it.isIncomingPending(currentProfile.userId) }
+    }
+    val acceptedFriends = remember(allFriendships, blockedUserIds, currentProfile.userId) {
+        allFriendships
+            .filter { it.isAccepted() && it.otherUserId(currentProfile.userId) !in blockedUserIds }
+            .sortedBy { it.otherDisplayName(currentProfile.userId).lowercase() }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -109,7 +159,9 @@ fun FriendsScreen(
             item(key = "friends_header") {
                 FriendsHeaderBar(
                     myUsername = currentProfile.username,
+                    blockedCount = blockedByMe.size,
                     isDarkTheme = isDarkTheme,
+                    onOpenBlockedDialog = { showBlockedDialog = true },
                     onToggleTheme = onToggleTheme
                 )
             }
@@ -161,9 +213,11 @@ fun FriendsScreen(
             }
 
             item(key = "friends_feedback_banners") {
+                val activeFeedback = friendsUiState.feedbackMessage ?: chatUiState.feedbackMessage
+                val activeError = friendsUiState.errorMessage ?: chatUiState.errorMessage
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    AnimatedVisibility(visible = friendsUiState.feedbackMessage != null) {
-                        friendsUiState.feedbackMessage?.let { msg ->
+                    AnimatedVisibility(visible = activeFeedback != null) {
+                        activeFeedback?.let { msg ->
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -190,7 +244,12 @@ fun FriendsScreen(
                                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                                         modifier = Modifier.weight(1f)
                                     )
-                                    TextButton(onClick = onDismissMessages) {
+                                    TextButton(
+                                        onClick = {
+                                            onDismissMessages()
+                                            onDismissChatBanners()
+                                        }
+                                    ) {
                                         Text(stringResource(R.string.action_dismiss))
                                     }
                                 }
@@ -198,8 +257,8 @@ fun FriendsScreen(
                         }
                     }
 
-                    AnimatedVisibility(visible = friendsUiState.errorMessage != null) {
-                        friendsUiState.errorMessage?.let { err ->
+                    AnimatedVisibility(visible = activeError != null) {
+                        activeError?.let { err ->
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -226,7 +285,12 @@ fun FriendsScreen(
                                         color = MaterialTheme.colorScheme.onErrorContainer,
                                         modifier = Modifier.weight(1f)
                                     )
-                                    TextButton(onClick = onDismissMessages) {
+                                    TextButton(
+                                        onClick = {
+                                            onDismissMessages()
+                                            onDismissChatBanners()
+                                        }
+                                    ) {
                                         Text(stringResource(R.string.action_dismiss))
                                     }
                                 }
@@ -239,14 +303,147 @@ fun FriendsScreen(
             item(key = "invite_lookup_card") {
                 InviteFriendLookupCard(
                     friendsUiState = friendsUiState,
+                    friendships = allFriendships,
+                    blocks = allBlocks,
+                    currentUserId = currentProfile.userId,
+                    busyActionKey = chatUiState.busyActionKey,
                     nowMillis = nowMillis,
                     isOnline = isOnline,
                     onSearchQueryChanged = onSearchQueryChanged,
                     onSearchClick = onSearchClick,
                     onSelectDifficulty = onSelectDifficulty,
                     onSendInvite = onSendInvite,
-                    onJoinActiveMatch = onJoinActiveMatch
+                    onJoinActiveMatch = onJoinActiveMatch,
+                    onSendFriendRequest = onSendFriendRequest,
+                    onAcceptFriendRequest = onAcceptFriendRequest,
+                    onDeclineFriendRequest = onDeclineFriendRequest,
+                    onCancelOrRemoveFriendship = onCancelOrRemoveFriendship,
+                    onOpenChat = onOpenChat,
+                    onRequestBlock = onRequestBlock,
+                    onUnblockUser = onUnblockUser,
+                    onRequestReport = onRequestReport
                 )
+            }
+
+            // --- FRIEND REQUESTS ---
+            if (pendingFriendRequests.isNotEmpty()) {
+                item(key = "friend_requests_header") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.PersonAdd,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.friendship_requests_section),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+                }
+
+                items(
+                    items = pendingFriendRequests,
+                    key = { "freq_${it.id}" }
+                ) { req ->
+                    FriendRequestCard(
+                        friendship = req,
+                        currentUserId = currentProfile.userId,
+                        isOnline = isOnline,
+                        isBusy = chatUiState.busyActionKey == req.id,
+                        onAccept = { onAcceptFriendRequest(req.id) },
+                        onDecline = { onDeclineFriendRequest(req.id) },
+                        onCancel = { onCancelOrRemoveFriendship(req.id, false) },
+                        onRequestBlock = onRequestBlock,
+                        onRequestReport = onRequestReport
+                    )
+                }
+            }
+
+            // --- ACCEPTED FRIENDS ---
+            item(key = "accepted_friends_header") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Group,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.friendship_accepted_section),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                }
+            }
+
+            when (friendshipsState) {
+                is UiState.Loading -> {
+                    item(key = "accepted_friends_loading") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 16.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(strokeWidth = 2.5.dp)
+                        }
+                    }
+                }
+
+                is UiState.Error -> {
+                    item(key = "accepted_friends_error") {
+                        InviteSectionMessageCard(
+                            text = friendshipsState.message,
+                            isError = true,
+                            testTag = "accepted_friends_error"
+                        )
+                    }
+                }
+
+                is UiState.Success -> {
+                    if (acceptedFriends.isEmpty()) {
+                        item(key = "accepted_friends_empty") {
+                            InviteSectionMessageCard(
+                                text = stringResource(R.string.friendship_accepted_empty),
+                                isError = false,
+                                testTag = "accepted_friends_empty"
+                            )
+                        }
+                    } else {
+                        items(
+                            items = acceptedFriends,
+                            key = { "acc_${it.id}" }
+                        ) { friend ->
+                            val otherUid = friend.otherUserId(currentProfile.userId)
+                            val otherName = friend.otherDisplayName(currentProfile.userId)
+                            val otherUsername = friend.otherUsername(currentProfile.userId)
+                            AcceptedFriendCard(
+                                friendship = friend,
+                                currentUserId = currentProfile.userId,
+                                isOnline = isOnline,
+                                isBusy = chatUiState.busyActionKey == friend.id,
+                                onOpenChat = { onOpenChat(otherUid, otherName, otherUsername) },
+                                onUnfriend = { onCancelOrRemoveFriendship(friend.id, true) },
+                                onRequestBlock = onRequestBlock,
+                                onRequestReport = onRequestReport
+                            )
+                        }
+                    }
+                }
             }
 
             // --- INCOMING INVITES ---
@@ -319,7 +516,25 @@ fun FriendsScreen(
                                 onAccept = { onAcceptInvite(invite) },
                                 onDecline = { onDeclineInvite(invite.id) },
                                 onMarkExpired = { onMarkExpired(invite.id) },
-                                onJoinMatch = { onJoinActiveMatch(invite.matchId) }
+                                onJoinMatch = { onJoinActiveMatch(invite.matchId) },
+                                onRequestBlock = {
+                                    onRequestBlock(
+                                        BlockTarget(
+                                            userId = invite.senderId,
+                                            displayName = invite.senderDisplayName,
+                                            username = invite.senderUsername
+                                        )
+                                    )
+                                },
+                                onRequestReport = {
+                                    onRequestReport(
+                                        ReportTarget(
+                                            userId = invite.senderId,
+                                            displayName = invite.senderDisplayName,
+                                            username = invite.senderUsername
+                                        )
+                                    )
+                                }
                             )
                         }
                     }
@@ -407,12 +622,24 @@ fun FriendsScreen(
             }
         }
     }
+
+    if (showBlockedDialog) {
+        BlockedUsersDialog(
+            blockedByMe = blockedByMe,
+            isOnline = isOnline,
+            busyActionKey = chatUiState.busyActionKey,
+            onUnblock = { block -> onUnblockUser(block.blockedId, block.blockedDisplayName) },
+            onDismiss = { showBlockedDialog = false }
+        )
+    }
 }
 
 @Composable
 private fun FriendsHeaderBar(
     myUsername: String,
+    blockedCount: Int,
     isDarkTheme: Boolean,
+    onOpenBlockedDialog: () -> Unit,
     onToggleTheme: () -> Unit
 ) {
     Row(
@@ -455,15 +682,31 @@ private fun FriendsHeaderBar(
             }
         }
 
-        IconButton(
-            onClick = onToggleTheme,
-            modifier = Modifier.testTag("friends_theme_toggle_button")
-        ) {
-            Icon(
-                imageVector = if (isDarkTheme) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
-                contentDescription = stringResource(R.string.cd_toggle_theme),
-                tint = MaterialTheme.colorScheme.onBackground
-            )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (blockedCount > 0) {
+                TextButton(
+                    onClick = onOpenBlockedDialog,
+                    modifier = Modifier.testTag("friends_blocked_users_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Block,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(stringResource(R.string.chat_blocked_users_button, blockedCount))
+                }
+            }
+            IconButton(
+                onClick = onToggleTheme,
+                modifier = Modifier.testTag("friends_theme_toggle_button")
+            ) {
+                Icon(
+                    imageVector = if (isDarkTheme) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
+                    contentDescription = stringResource(R.string.cd_toggle_theme),
+                    tint = MaterialTheme.colorScheme.onBackground
+                )
+            }
         }
     }
 }
@@ -471,13 +714,25 @@ private fun FriendsHeaderBar(
 @Composable
 private fun InviteFriendLookupCard(
     friendsUiState: FriendsUiState,
+    friendships: List<Friendship>,
+    blocks: List<UserBlock>,
+    currentUserId: String,
+    busyActionKey: String?,
     nowMillis: Long,
     isOnline: Boolean,
     onSearchQueryChanged: (String) -> Unit,
     onSearchClick: () -> Unit,
     onSelectDifficulty: (Difficulty) -> Unit,
     onSendInvite: () -> Unit,
-    onJoinActiveMatch: (String) -> Unit
+    onJoinActiveMatch: (String) -> Unit,
+    onSendFriendRequest: (userId: String, displayName: String, username: String) -> Unit,
+    onAcceptFriendRequest: (pairId: String) -> Unit,
+    onDeclineFriendRequest: (pairId: String) -> Unit,
+    onCancelOrRemoveFriendship: (pairId: String, isUnfriend: Boolean) -> Unit,
+    onOpenChat: (userId: String, displayName: String, username: String) -> Unit,
+    onRequestBlock: (BlockTarget) -> Unit,
+    onUnblockUser: (userId: String, displayName: String) -> Unit,
+    onRequestReport: (ReportTarget) -> Unit
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -610,150 +865,268 @@ private fun InviteFriendLookupCard(
                     )
                 }
 
+                is LookupUiState.Blocked -> {
+                    val liveBlockedByMe = blocks.any {
+                        it.blockerId == currentUserId && it.blockedId == lookup.player.userId
+                    }
+                    val liveBlockedByOther = blocks.any {
+                        it.blockerId == lookup.player.userId && it.blockedId == currentUserId
+                    }
+                    val effectivelyBlockedByMe = liveBlockedByMe || (lookup.blockedByMe && !liveBlockedByOther)
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        LookupInfoBanner(
+                            text = stringResource(
+                                if (effectivelyBlockedByMe) R.string.lookup_blocked_by_me
+                                else R.string.lookup_blocked_by_other,
+                                lookup.player.username
+                            ),
+                            isBlocked = true,
+                            isError = false,
+                            testTag = "lookup_user_blocked_state"
+                        )
+                        if (effectivelyBlockedByMe) {
+                            OutlinedButton(
+                                onClick = {
+                                    onUnblockUser(lookup.player.userId, lookup.player.displayName)
+                                },
+                                enabled = isOnline && busyActionKey != "unblock_${lookup.player.userId}",
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("lookup_unblock_user_button")
+                            ) {
+                                Text(stringResource(R.string.safety_action_unblock))
+                            }
+                        }
+                    }
+                }
+
                 is LookupUiState.Found -> {
+                    val liveBlockedByMe = blocks.any {
+                        it.blockerId == currentUserId && it.blockedId == lookup.player.userId
+                    }
+                    val liveBlockedByOther = blocks.any {
+                        it.blockerId == lookup.player.userId && it.blockedId == currentUserId
+                    }
+                    val pairId = UsernameValidator.invitePairId(currentUserId, lookup.player.userId)
+                    val liveFriendship = friendships.firstOrNull { it.id == pairId } ?: lookup.friendship
                     val hasActivePending = lookup.existingPendingInvite != null &&
                         !lookup.existingPendingInvite.isExpiredAt(nowMillis) &&
                         lookup.existingPendingInvite.status == FriendInvite.STATUS_PENDING
                     val activeMatchId = lookup.activeFriendlyMatchId
 
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("lookup_found_player_card"),
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Box(
+                    if (liveBlockedByMe || liveBlockedByOther) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            LookupInfoBanner(
+                                text = stringResource(
+                                    if (liveBlockedByMe) R.string.lookup_blocked_by_me
+                                    else R.string.lookup_blocked_by_other,
+                                    lookup.player.username
+                                ),
+                                isBlocked = true,
+                                isError = false,
+                                testTag = "lookup_live_blocked_state"
+                            )
+                            if (liveBlockedByMe) {
+                                OutlinedButton(
+                                    onClick = {
+                                        onUnblockUser(lookup.player.userId, lookup.player.displayName)
+                                    },
+                                    enabled = isOnline && busyActionKey != "unblock_${lookup.player.userId}",
+                                    shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
-                                        .size(42.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.primaryContainer),
-                                    contentAlignment = Alignment.Center
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("lookup_unblock_user_button")
                                 ) {
-                                    Text(
-                                        text = lookup.player.displayName.firstOrNull()?.uppercase() ?: "P",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = lookup.player.displayName,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "@${lookup.player.username}",
-                                        fontFamily = JetBrainsMonoFamily,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.secondaryContainer
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.friends_unranked_badge),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                    )
+                                    Text(stringResource(R.string.safety_action_unblock))
                                 }
                             }
-
-                            when {
-                                activeMatchId != null -> {
-                                    LookupInfoBanner(
-                                        text = stringResource(
-                                            R.string.friends_active_match_blocked,
-                                            lookup.player.username
-                                        ),
-                                        isBlocked = true,
-                                        isError = false,
-                                        testTag = "lookup_active_match_blocked"
-                                    )
-                                    Button(
-                                        onClick = { onJoinActiveMatch(activeMatchId) },
-                                        enabled = isOnline,
-                                        shape = RoundedCornerShape(12.dp),
+                        }
+                    } else {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("lookup_found_player_card"),
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
                                         modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(48.dp)
-                                            .testTag("lookup_join_active_match_button")
+                                            .size(42.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primaryContainer),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.PlayArrow,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
+                                        Text(
+                                            text = lookup.player.displayName.firstOrNull()?.uppercase() ?: "P",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.primary
                                         )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(stringResource(R.string.friends_join_active_match))
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = lookup.player.displayName,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "@${lookup.player.username}",
+                                            fontFamily = JetBrainsMonoFamily,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.secondaryContainer
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.friends_unranked_badge),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
                                     }
                                 }
 
-                                hasActivePending -> {
-                                    LookupInfoBanner(
-                                        text = stringResource(
-                                            R.string.friends_duplicate_blocked,
+                                LookupFriendshipControls(
+                                    player = lookup.player,
+                                    friendship = liveFriendship,
+                                    currentUserId = currentUserId,
+                                    isOnline = isOnline,
+                                    busyActionKey = busyActionKey,
+                                    onSendFriendRequest = {
+                                        onSendFriendRequest(
+                                            lookup.player.userId,
+                                            lookup.player.displayName,
                                             lookup.player.username
-                                        ),
-                                        isBlocked = true,
-                                        isError = false,
-                                        testTag = "lookup_duplicate_blocked"
-                                    )
-                                }
-
-                                else -> {
-                                    Text(
-                                        text = stringResource(R.string.friends_select_difficulty),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-
-                                    FriendDifficultySelector(
-                                        selected = friendsUiState.selectedDifficulty,
-                                        onSelect = onSelectDifficulty
-                                    )
-
-                                    Button(
-                                        onClick = onSendInvite,
-                                        enabled = isOnline && !friendsUiState.isSendingInvite,
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(48.dp)
-                                            .testTag("send_friend_invite_button")
-                                    ) {
-                                        if (friendsUiState.isSendingInvite) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(18.dp),
-                                                strokeWidth = 2.dp,
-                                                color = MaterialTheme.colorScheme.onPrimary
+                                        )
+                                    },
+                                    onAcceptFriendRequest = onAcceptFriendRequest,
+                                    onDeclineFriendRequest = onDeclineFriendRequest,
+                                    onCancelOrRemoveFriendship = onCancelOrRemoveFriendship,
+                                    onOpenChat = {
+                                        onOpenChat(
+                                            lookup.player.userId,
+                                            lookup.player.displayName,
+                                            lookup.player.username
+                                        )
+                                    },
+                                    onRequestBlock = {
+                                        onRequestBlock(
+                                            BlockTarget(
+                                                userId = lookup.player.userId,
+                                                displayName = lookup.player.displayName,
+                                                username = lookup.player.username
                                             )
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text(stringResource(R.string.friends_sending_invite))
-                                        } else {
+                                        )
+                                    },
+                                    onRequestReport = {
+                                        onRequestReport(
+                                            ReportTarget(
+                                                userId = lookup.player.userId,
+                                                displayName = lookup.player.displayName,
+                                                username = lookup.player.username
+                                            )
+                                        )
+                                    }
+                                )
+
+                                when {
+                                    activeMatchId != null -> {
+                                        LookupInfoBanner(
+                                            text = stringResource(
+                                                R.string.friends_active_match_blocked,
+                                                lookup.player.username
+                                            ),
+                                            isBlocked = true,
+                                            isError = false,
+                                            testTag = "lookup_active_match_blocked"
+                                        )
+                                        Button(
+                                            onClick = { onJoinActiveMatch(activeMatchId) },
+                                            enabled = isOnline,
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .testTag("lookup_join_active_match_button")
+                                        ) {
                                             Icon(
-                                                imageVector = Icons.Outlined.Send,
+                                                imageVector = Icons.Rounded.PlayArrow,
                                                 contentDescription = null,
                                                 modifier = Modifier.size(18.dp)
                                             )
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text(stringResource(R.string.friends_send_invite_button))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(stringResource(R.string.friends_join_active_match))
+                                        }
+                                    }
+
+                                    hasActivePending -> {
+                                        LookupInfoBanner(
+                                            text = stringResource(
+                                                R.string.friends_duplicate_blocked,
+                                                lookup.player.username
+                                            ),
+                                            isBlocked = true,
+                                            isError = false,
+                                            testTag = "lookup_duplicate_blocked"
+                                        )
+                                    }
+
+                                    else -> {
+                                        Text(
+                                            text = stringResource(R.string.friends_select_difficulty),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+
+                                        FriendDifficultySelector(
+                                            selected = friendsUiState.selectedDifficulty,
+                                            onSelect = onSelectDifficulty
+                                        )
+
+                                        Button(
+                                            onClick = onSendInvite,
+                                            enabled = isOnline && !friendsUiState.isSendingInvite,
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .testTag("send_friend_invite_button")
+                                        ) {
+                                            if (friendsUiState.isSendingInvite) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(18.dp),
+                                                    strokeWidth = 2.dp,
+                                                    color = MaterialTheme.colorScheme.onPrimary
+                                                )
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text(stringResource(R.string.friends_sending_invite))
+                                            } else {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Send,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text(stringResource(R.string.friends_send_invite_button))
+                                            }
                                         }
                                     }
                                 }
@@ -816,7 +1189,9 @@ private fun IncomingInviteCard(
     onAccept: () -> Unit,
     onDecline: () -> Unit,
     onMarkExpired: () -> Unit,
-    onJoinMatch: () -> Unit
+    onJoinMatch: () -> Unit,
+    onRequestBlock: () -> Unit,
+    onRequestReport: () -> Unit
 ) {
     val difficulty = invite.difficultyEnum()
     val effectiveStatus = invite.effectiveStatusAt(nowMillis)
@@ -868,7 +1243,31 @@ private fun IncomingInviteCard(
                         )
                     }
                 }
-                InviteStatusBadge(status = effectiveStatus)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    InviteStatusBadge(status = effectiveStatus)
+                    IconButton(
+                        onClick = onRequestReport,
+                        modifier = Modifier.testTag("report_invite_sender_${invite.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Flag,
+                            contentDescription = stringResource(R.string.safety_action_report),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onRequestBlock,
+                        modifier = Modifier.testTag("block_invite_sender_${invite.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Block,
+                            contentDescription = stringResource(R.string.safety_action_block),
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
             }
 
             Row(

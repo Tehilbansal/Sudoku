@@ -18,10 +18,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.GridOn
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Person
@@ -63,9 +65,14 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.sudoku.auth.AuthScreen
 import com.example.sudoku.auth.authStateFlow
 import com.example.sudoku.auth.signOutUser
+import com.example.sudoku.online.ChatRepository
+import com.example.sudoku.online.ChatThreadSummary
+import com.example.sudoku.online.ChatUiState
+import com.example.sudoku.online.ChatViewModel
 import com.example.sudoku.online.FriendInvite
 import com.example.sudoku.online.FriendInviteRepository
 import com.example.sudoku.online.FriendsViewModel
+import com.example.sudoku.online.Friendship
 import com.example.sudoku.online.NetworkStatusMonitor
 import com.example.sudoku.online.OnlineMatchRepository
 import com.example.sudoku.online.OnlinePhase
@@ -74,8 +81,12 @@ import com.example.sudoku.online.PlayerProfile
 import com.example.sudoku.online.ProfileRepository
 import com.example.sudoku.online.ProfileViewModel
 import com.example.sudoku.online.UiState
+import com.example.sudoku.online.UserBlock
 import com.example.sudoku.ui.AppScreen
 import com.example.sudoku.ui.SudokuViewModel
+import com.example.sudoku.ui.screens.BlockConfirmDialog
+import com.example.sudoku.ui.screens.ChatConversationScreen
+import com.example.sudoku.ui.screens.ChatListScreen
 import com.example.sudoku.ui.screens.FriendsScreen
 import com.example.sudoku.ui.screens.GameScreen
 import com.example.sudoku.ui.screens.HomeScreen
@@ -83,6 +94,7 @@ import com.example.sudoku.ui.screens.MatchmakingScreen
 import com.example.sudoku.ui.screens.OnlineHubScreen
 import com.example.sudoku.ui.screens.OnlineRaceScreen
 import com.example.sudoku.ui.screens.ProfileScreen
+import com.example.sudoku.ui.screens.ReportUserDialog
 import com.example.ui.theme.ZenSudokuTheme
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -92,6 +104,7 @@ private enum class HubTab {
     SOLO,
     ONLINE,
     FRIENDS,
+    CHAT,
     PROFILE
 }
 
@@ -219,6 +232,23 @@ private fun AuthenticatedZenSudokuApp(
         }
     )
 
+    val chatViewModel: ChatViewModel = viewModel(
+        key = "chat_$currentUserId",
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) {
+                    "APPLICATION_KEY missing from CreationExtras"
+                }
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                ChatViewModel(
+                    repository = ChatRepository(db),
+                    currentUserId = currentUserId
+                )
+            }
+        }
+    )
+
     val soloUiState by soloViewModel.uiState.collectAsStateWithLifecycle()
     val onlineFlowState by onlineViewModel.flowState.collectAsStateWithLifecycle()
     val profileState by onlineViewModel.profileState.collectAsStateWithLifecycle()
@@ -228,6 +258,12 @@ private fun AuthenticatedZenSudokuApp(
     val incomingInvitesState by friendsViewModel.incomingInvitesState.collectAsStateWithLifecycle()
     val outgoingInvitesState by friendsViewModel.outgoingInvitesState.collectAsStateWithLifecycle()
     val nowMillis by friendsViewModel.nowMillis.collectAsStateWithLifecycle()
+    val chatUiState by chatViewModel.uiState.collectAsStateWithLifecycle()
+    val friendshipsState by chatViewModel.friendshipsState.collectAsStateWithLifecycle()
+    val blocksState by chatViewModel.blocksState.collectAsStateWithLifecycle()
+    val chatThreadsState by chatViewModel.chatThreadsState.collectAsStateWithLifecycle()
+    val totalUnreadCount by chatViewModel.totalUnreadCount.collectAsStateWithLifecycle()
+    val activeMessagesState by chatViewModel.activeMessagesState.collectAsStateWithLifecycle()
 
     var selectedTab by rememberSaveable { mutableStateOf(HubTab.SOLO) }
 
@@ -241,9 +277,12 @@ private fun AuthenticatedZenSudokuApp(
         }
     }
 
-    val pendingIncomingCount = remember(incomingInvitesState, nowMillis) {
-        val list = (incomingInvitesState as? UiState.Success)?.data.orEmpty()
-        list.count { it.effectiveStatusAt(nowMillis) == FriendInvite.STATUS_PENDING }
+    val pendingIncomingCount = remember(incomingInvitesState, friendshipsState, nowMillis, currentUserId) {
+        val invites = (incomingInvitesState as? UiState.Success)?.data.orEmpty()
+        val liveInvites = invites.count { it.effectiveStatusAt(nowMillis) == FriendInvite.STATUS_PENDING }
+        val friendships = (friendshipsState as? UiState.Success)?.data.orEmpty()
+        val incomingRequests = friendships.count { it.isIncomingPending(currentUserId) }
+        liveInvites + incomingRequests
     }
 
     val resolvedProfile = (profileState as? UiState.Success)?.data
@@ -258,6 +297,7 @@ private fun AuthenticatedZenSudokuApp(
     val isFullScreenSession = when {
         onlineFlowState.phase != OnlinePhase.HUB -> true
         soloUiState.screen == AppScreen.GAME -> true
+        chatUiState.activeChat != null -> true
         else -> false
     }
 
@@ -274,7 +314,8 @@ private fun AuthenticatedZenSudokuApp(
             targetState = when {
                 onlineFlowState.phase == OnlinePhase.MATCHMAKING -> "matchmaking"
                 onlineFlowState.phase == OnlinePhase.RACING -> "racing"
-                else -> "solo_game"
+                soloUiState.screen == AppScreen.GAME -> "solo_game"
+                else -> "chat_conversation"
             },
             transitionSpec = {
                 fadeIn(animationSpec = tween(220)) togetherWith fadeOut(animationSpec = tween(180))
@@ -311,7 +352,7 @@ private fun AuthenticatedZenSudokuApp(
                     onToggleTheme = { soloViewModel.toggleTheme(isDarkTheme) }
                 )
 
-                else -> GameScreen(
+                "solo_game" -> GameScreen(
                     uiState = soloUiState,
                     isDarkTheme = isDarkTheme,
                     onBackHome = soloViewModel::navigateHome,
@@ -328,6 +369,54 @@ private fun AuthenticatedZenSudokuApp(
                     onContinueAfterMistakeLimit = soloViewModel::continueAfterMistakeLimit,
                     onToggleTheme = { soloViewModel.toggleTheme(isDarkTheme) }
                 )
+
+                else -> {
+                    val activeTarget = chatUiState.activeChat
+                    if (activeTarget != null) {
+                        val allFriendships = (friendshipsState as? UiState.Success)?.data.orEmpty()
+                        val allBlocks = (blocksState as? UiState.Success)?.data.orEmpty()
+                        val isAcceptedFriend = allFriendships.any {
+                            it.id == activeTarget.pairId && it.isAccepted()
+                        }
+                        val isBlockedByMe = allBlocks.any {
+                            it.blockerId == currentUserId && it.blockedId == activeTarget.otherUserId
+                        }
+                        val isBlockedByOther = allBlocks.any {
+                            it.blockerId == activeTarget.otherUserId && it.blockedId == currentUserId
+                        }
+
+                        ChatConversationScreen(
+                            target = activeTarget,
+                            messagesState = activeMessagesState,
+                            chatUiState = chatUiState,
+                            isAcceptedFriend = isAcceptedFriend,
+                            isBlockedByMe = isBlockedByMe,
+                            isBlockedByOther = isBlockedByOther,
+                            isOnline = isOnline,
+                            onBack = chatViewModel::closeConversation,
+                            onComposerChanged = chatViewModel::onComposerTextChanged,
+                            onSendMessage = { chatViewModel.sendMessage(resolvedProfile, isOnline) },
+                            onRetryMessage = { msgId ->
+                                chatViewModel.retryFailedMessage(resolvedProfile, msgId, isOnline)
+                            },
+                            onDismissFailedMessage = chatViewModel::dismissFailedMessage,
+                            onRetryStream = chatViewModel::retryStreams,
+                            onRequestBlock = chatViewModel::requestBlock,
+                            onUnblock = {
+                                chatViewModel.unblockUser(
+                                    targetUserId = activeTarget.otherUserId,
+                                    displayName = activeTarget.otherDisplayName,
+                                    isOnline = isOnline
+                                )
+                            },
+                            onRequestReport = chatViewModel::requestReport,
+                            onDismissBanners = chatViewModel::clearBanners,
+                            onMarkReadIfNeeded = {
+                                chatViewModel.markActiveConversationReadIfNeeded(isOnline)
+                            }
+                        )
+                    }
+                }
             }
         }
     } else {
@@ -355,7 +444,8 @@ private fun AuthenticatedZenSudokuApp(
                                         HubTabIcon(
                                             tab = tab,
                                             selected = selectedTab == tab,
-                                            pendingIncomingCount = pendingIncomingCount
+                                            pendingIncomingCount = pendingIncomingCount,
+                                            unreadChatCount = totalUnreadCount
                                         )
                                     },
                                     label = { Text(stringResource(tabLabelRes(tab))) },
@@ -375,6 +465,10 @@ private fun AuthenticatedZenSudokuApp(
                                 friendsUiState = friendsUiState,
                                 incomingInvitesState = incomingInvitesState,
                                 outgoingInvitesState = outgoingInvitesState,
+                                friendshipsState = friendshipsState,
+                                blocksState = blocksState,
+                                chatThreadsState = chatThreadsState,
+                                chatUiState = chatUiState,
                                 resolvedProfile = resolvedProfile,
                                 nowMillis = nowMillis,
                                 isOnline = isOnline,
@@ -384,6 +478,7 @@ private fun AuthenticatedZenSudokuApp(
                                 onlineViewModel = onlineViewModel,
                                 profileViewModel = profileViewModel,
                                 friendsViewModel = friendsViewModel,
+                                chatViewModel = chatViewModel,
                                 onSwitchTab = { selectedTab = it },
                                 onSignOutConfirmed = performSignOut
                             )
@@ -406,7 +501,8 @@ private fun AuthenticatedZenSudokuApp(
                                         HubTabIcon(
                                             tab = tab,
                                             selected = selectedTab == tab,
-                                            pendingIncomingCount = pendingIncomingCount
+                                            pendingIncomingCount = pendingIncomingCount,
+                                            unreadChatCount = totalUnreadCount
                                         )
                                     },
                                     label = { Text(stringResource(tabLabelRes(tab))) },
@@ -431,6 +527,10 @@ private fun AuthenticatedZenSudokuApp(
                             friendsUiState = friendsUiState,
                             incomingInvitesState = incomingInvitesState,
                             outgoingInvitesState = outgoingInvitesState,
+                            friendshipsState = friendshipsState,
+                            blocksState = blocksState,
+                            chatThreadsState = chatThreadsState,
+                            chatUiState = chatUiState,
                             resolvedProfile = resolvedProfile,
                             nowMillis = nowMillis,
                             isOnline = isOnline,
@@ -440,6 +540,7 @@ private fun AuthenticatedZenSudokuApp(
                             onlineViewModel = onlineViewModel,
                             profileViewModel = profileViewModel,
                             friendsViewModel = friendsViewModel,
+                            chatViewModel = chatViewModel,
                             onSwitchTab = { selectedTab = it },
                             onSignOutConfirmed = performSignOut
                         )
@@ -448,12 +549,34 @@ private fun AuthenticatedZenSudokuApp(
             }
         }
     }
+
+    // Shared Block & Report confirmation dialogs accessible from Friends and Chat screens.
+    chatUiState.pendingBlockTarget?.let { blockTarget ->
+        BlockConfirmDialog(
+            target = blockTarget,
+            isSubmitting = chatUiState.isSubmittingSafetyAction,
+            onConfirm = { chatViewModel.confirmBlock(isOnline) },
+            onDismiss = chatViewModel::dismissBlockDialog
+        )
+    }
+
+    chatUiState.pendingReportTarget?.let { reportTarget ->
+        ReportUserDialog(
+            target = reportTarget,
+            isSubmitting = chatUiState.isSubmittingSafetyAction,
+            onSubmit = { reason, details ->
+                chatViewModel.submitReport(reason, details, isOnline)
+            },
+            onDismiss = chatViewModel::dismissReportDialog
+        )
+    }
 }
 
 private fun tabLabelRes(tab: HubTab): Int = when (tab) {
     HubTab.SOLO -> R.string.nav_solo
     HubTab.ONLINE -> R.string.nav_online
     HubTab.FRIENDS -> R.string.nav_friends
+    HubTab.CHAT -> R.string.nav_chat
     HubTab.PROFILE -> R.string.nav_profile
 }
 
@@ -461,6 +584,7 @@ private fun tabTestTag(tab: HubTab): String = when (tab) {
     HubTab.SOLO -> "nav_tab_solo"
     HubTab.ONLINE -> "nav_tab_online"
     HubTab.FRIENDS -> "nav_tab_friends"
+    HubTab.CHAT -> "nav_tab_chat"
     HubTab.PROFILE -> "nav_tab_profile"
 }
 
@@ -468,26 +592,40 @@ private fun tabTestTag(tab: HubTab): String = when (tab) {
 private fun HubTabIcon(
     tab: HubTab,
     selected: Boolean,
-    pendingIncomingCount: Int
+    pendingIncomingCount: Int,
+    unreadChatCount: Int
 ) {
     val icon = when (tab) {
         HubTab.SOLO -> if (selected) Icons.Filled.GridOn else Icons.Outlined.GridOn
         HubTab.ONLINE -> if (selected) Icons.Filled.Public else Icons.Outlined.Public
         HubTab.FRIENDS -> if (selected) Icons.Filled.Group else Icons.Outlined.Group
+        HubTab.CHAT -> if (selected) Icons.Filled.ChatBubble else Icons.Outlined.ChatBubbleOutline
         HubTab.PROFILE -> if (selected) Icons.Filled.Person else Icons.Outlined.Person
     }
     val cd = stringResource(tabLabelRes(tab))
 
-    if (tab == HubTab.FRIENDS && pendingIncomingCount > 0) {
-        BadgedBox(
-            badge = {
-                Badge { Text(pendingIncomingCount.coerceAtMost(9).toString()) }
+    when {
+        tab == HubTab.FRIENDS && pendingIncomingCount > 0 -> {
+            BadgedBox(
+                badge = {
+                    Badge { Text(if (pendingIncomingCount > 9) "9+" else pendingIncomingCount.toString()) }
+                }
+            ) {
+                Icon(imageVector = icon, contentDescription = cd)
             }
-        ) {
+        }
+        tab == HubTab.CHAT && unreadChatCount > 0 -> {
+            BadgedBox(
+                badge = {
+                    Badge { Text(if (unreadChatCount > 99) "99+" else unreadChatCount.toString()) }
+                }
+            ) {
+                Icon(imageVector = icon, contentDescription = cd)
+            }
+        }
+        else -> {
             Icon(imageVector = icon, contentDescription = cd)
         }
-    } else {
-        Icon(imageVector = icon, contentDescription = cd)
     }
 }
 
@@ -502,6 +640,10 @@ private fun HubContent(
     friendsUiState: com.example.sudoku.online.FriendsUiState,
     incomingInvitesState: UiState<List<FriendInvite>>,
     outgoingInvitesState: UiState<List<FriendInvite>>,
+    friendshipsState: UiState<List<Friendship>>,
+    blocksState: UiState<List<UserBlock>>,
+    chatThreadsState: UiState<List<ChatThreadSummary>>,
+    chatUiState: ChatUiState,
     resolvedProfile: PlayerProfile,
     nowMillis: Long,
     isOnline: Boolean,
@@ -511,6 +653,7 @@ private fun HubContent(
     onlineViewModel: OnlineSudokuViewModel,
     profileViewModel: ProfileViewModel,
     friendsViewModel: FriendsViewModel,
+    chatViewModel: ChatViewModel,
     onSwitchTab: (HubTab) -> Unit,
     onSignOutConfirmed: () -> Unit
 ) {
@@ -551,6 +694,9 @@ private fun HubContent(
                 friendsUiState = friendsUiState,
                 incomingInvitesState = incomingInvitesState,
                 outgoingInvitesState = outgoingInvitesState,
+                friendshipsState = friendshipsState,
+                blocksState = blocksState,
+                chatUiState = chatUiState,
                 currentProfile = resolvedProfile,
                 nowMillis = nowMillis,
                 isOnline = isOnline,
@@ -584,8 +730,68 @@ private fun HubContent(
                         onJoinMatch = { onlineViewModel.joinFriendlyMatch(it) }
                     )
                 },
+                onSendFriendRequest = { uid, displayName, username ->
+                    chatViewModel.sendFriendRequest(
+                        myProfile = resolvedProfile,
+                        targetUserId = uid,
+                        targetDisplayName = displayName,
+                        targetUsername = username,
+                        isOnline = isOnline
+                    )
+                },
+                onAcceptFriendRequest = { pairId ->
+                    chatViewModel.acceptFriendRequest(pairId, resolvedProfile, isOnline)
+                },
+                onDeclineFriendRequest = { pairId ->
+                    chatViewModel.declineFriendRequest(pairId, isOnline)
+                },
+                onCancelOrRemoveFriendship = { pairId, isUnfriend ->
+                    chatViewModel.cancelOrRemoveFriendship(pairId, isUnfriend, isOnline)
+                },
+                onOpenChat = { uid, displayName, username ->
+                    chatViewModel.openConversation(
+                        otherUserId = uid,
+                        otherDisplayName = displayName,
+                        otherUsername = username,
+                        isOnline = isOnline
+                    )
+                },
+                onRequestBlock = chatViewModel::requestBlock,
+                onUnblockUser = { uid, displayName ->
+                    chatViewModel.unblockUser(uid, displayName, isOnline)
+                },
+                onRequestReport = chatViewModel::requestReport,
                 onOpenProfileTab = { onSwitchTab(HubTab.PROFILE) },
                 onDismissMessages = friendsViewModel::clearMessages,
+                onDismissChatBanners = chatViewModel::clearBanners,
+                onToggleTheme = { soloViewModel.toggleTheme(isDarkTheme) }
+            )
+
+            HubTab.CHAT -> ChatListScreen(
+                threadsState = chatThreadsState,
+                blocksState = blocksState,
+                chatUiState = chatUiState,
+                currentUserId = currentUserId,
+                isOnline = isOnline,
+                isDarkTheme = isDarkTheme,
+                onOpenThread = { thread ->
+                    chatViewModel.openConversation(
+                        otherUserId = thread.otherUserId,
+                        otherDisplayName = thread.otherDisplayName,
+                        otherUsername = thread.otherUsername,
+                        isOnline = isOnline
+                    )
+                },
+                onGoToFriends = { onSwitchTab(HubTab.FRIENDS) },
+                onUnblockUser = { block ->
+                    chatViewModel.unblockUser(
+                        targetUserId = block.blockedId,
+                        displayName = block.blockedDisplayName,
+                        isOnline = isOnline
+                    )
+                },
+                onRetry = chatViewModel::retryStreams,
+                onDismissBanners = chatViewModel::clearBanners,
                 onToggleTheme = { soloViewModel.toggleTheme(isDarkTheme) }
             )
 

@@ -216,6 +216,23 @@ test("Unauthenticated users are denied across all collections", async () => {
       .get()
   );
   await assertFails(unauthDb.collection("matches").doc("match_1").get());
+  await assertFails(
+    unauthDb.collection("friendships").doc(pairId(ALICE_UID, BOB_UID)).get()
+  );
+  await assertFails(
+    unauthDb.collection("blocks").doc(`${ALICE_UID}__${BOB_UID}`).get()
+  );
+  await assertFails(unauthDb.collection("reports").doc("rep_1").get());
+  await assertFails(
+    unauthDb.collection("conversations").doc(pairId(ALICE_UID, BOB_UID)).get()
+  );
+  await assertFails(
+    unauthDb
+      .collection("conversations")
+      .doc(pairId(ALICE_UID, BOB_UID))
+      .collection("messages")
+      .get()
+  );
 });
 
 // --- 2. PRIVATE PROFILE & ATOMIC UNIQUE USERNAME CLAIMS ---
@@ -346,6 +363,12 @@ test("FriendInvites: blocks self-invite, duplicate pending, expired accept; allo
   const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
   const abPair = pairId(ALICE_UID, BOB_UID);
   const ts = pastTime(3000);
+
+  // Non-existent pair doc get MUST succeed for pair members (lookup + sendInvite transaction.get),
+  // while remaining denied for outsiders!
+  await assertSucceeds(aliceDb.collection("friendInvites").doc(abPair).get());
+  await assertSucceeds(bobDb.collection("friendInvites").doc(abPair).get());
+  await assertFails(charlieDb.collection("friendInvites").doc(abPair).get());
 
   // Self-invite is strictly rejected
   await assertFails(
@@ -794,4 +817,456 @@ test("Ranked flow: queues, atomic match claim, per-player progress, terminal loc
         updatedAt: pastTime(800),
       })
   );
+});
+
+// --- 5. ACCEPTED FRIENDSHIPS, PRIVATE DIRECT MESSAGING, LENGTH & RATE LIMITS ---
+
+function makeFriendshipPayload(uidA, nameA, userA, uidB, nameB, userB, requesterId, ts) {
+  const [u1, n1, un1, u2, n2, un2] =
+    uidA < uidB ? [uidA, nameA, userA, uidB, nameB, userB] : [uidB, nameB, userB, uidA, nameA, userA];
+  return {
+    user1Id: u1,
+    user2Id: u2,
+    participantIds: [u1, u2],
+    requesterId,
+    user1DisplayName: n1,
+    user1Username: un1,
+    user2DisplayName: n2,
+    user2Username: un2,
+    status: "pending",
+    createdAt: ts,
+    updatedAt: ts,
+  };
+}
+
+function makeInitialConversationPayload({
+  u1, n1, un1, u2, n2, un2,
+  senderId, messageId, text, ts,
+}) {
+  const isU1 = senderId === u1;
+  const payload = {
+    user1Id: u1,
+    user2Id: u2,
+    participantIds: [u1, u2],
+    user1DisplayName: n1,
+    user1Username: un1,
+    user2DisplayName: n2,
+    user2Username: un2,
+    lastMessageId: messageId,
+    lastMessageText: text.slice(0, 160),
+    lastMessageSenderId: senderId,
+    lastMessageAt: ts,
+    user1UnreadCount: isU1 ? 0 : 1,
+    user2UnreadCount: isU1 ? 1 : 0,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+  if (isU1) {
+    payload.user1LastSentAt = ts;
+  } else {
+    payload.user2LastSentAt = ts;
+  }
+  return payload;
+}
+
+test("Chat & Friendships: only accepted friends can message; outsider denied; length & rate limits enforced", async () => {
+  await seedUserWithUsername(ALICE_UID, "Alice", "alice_zen");
+  await seedUserWithUsername(BOB_UID, "Bob", "bob_zen");
+  await seedUserWithUsername(CHARLIE_UID, "Charlie", "charlie_zen");
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const abPair = pairId(ALICE_UID, BOB_UID);
+  const [u1, u2] = ALICE_UID < BOB_UID ? [ALICE_UID, BOB_UID] : [BOB_UID, ALICE_UID];
+
+  // Non-existent friendship / conversation get succeeds for pair members, denied for outsider
+  await assertSucceeds(aliceDb.collection("friendships").doc(abPair).get());
+  await assertSucceeds(aliceDb.collection("conversations").doc(abPair).get());
+  await assertFails(charlieDb.collection("friendships").doc(abPair).get());
+  await assertFails(charlieDb.collection("conversations").doc(abPair).get());
+
+  // Sending a game invite alone does NOT grant permission to message
+  await assertSucceeds(
+    aliceDb
+      .collection("friendInvites")
+      .doc(abPair)
+      .set(
+        makeInvitePayload({
+          senderId: ALICE_UID,
+          senderDisplayName: "Alice",
+          senderUsername: "alice_zen",
+          recipientId: BOB_UID,
+          recipientDisplayName: "Bob",
+          recipientUsername: "bob_zen",
+          difficulty: "easy",
+          ts: pastTime(6000),
+          expiresAt: futureTime(),
+        })
+      )
+  );
+
+  // Attempting to create conversation + message before accepted friendship MUST FAIL
+  const earlyTs = pastTime(5000);
+  const notFriendsBatch = aliceDb.batch();
+  notFriendsBatch.set(
+    aliceDb.collection("conversations").doc(abPair),
+    makeInitialConversationPayload({
+      u1, n1: "Alice", un1: "alice_zen",
+      u2, n2: "Bob", un2: "bob_zen",
+      senderId: ALICE_UID, messageId: "msg_unfriended", text: "Hi there!", ts: earlyTs,
+    })
+  );
+  notFriendsBatch.set(
+    aliceDb.collection("conversations").doc(abPair).collection("messages").doc("msg_unfriended"),
+    {
+      conversationId: abPair,
+      senderId: ALICE_UID,
+      recipientId: BOB_UID,
+      text: "Hi there!",
+      createdAt: earlyTs,
+    }
+  );
+  await assertFails(notFriendsBatch.commit());
+
+  // Alice sends explicit friend request to Bob
+  await assertSucceeds(
+    aliceDb
+      .collection("friendships")
+      .doc(abPair)
+      .set(makeFriendshipPayload(ALICE_UID, "Alice", "alice_zen", BOB_UID, "Bob", "bob_zen", ALICE_UID, pastTime(4500)))
+  );
+
+  // Alice CANNOT self-accept her own friend request
+  await assertFails(
+    aliceDb.collection("friendships").doc(abPair).update({
+      status: "accepted",
+      updatedAt: pastTime(4200),
+    })
+  );
+
+  // While friendship is still pending, messaging STILL fails
+  const pendingBatch = aliceDb.batch();
+  pendingBatch.set(
+    aliceDb.collection("conversations").doc(abPair),
+    makeInitialConversationPayload({
+      u1, n1: "Alice", un1: "alice_zen",
+      u2, n2: "Bob", un2: "bob_zen",
+      senderId: ALICE_UID, messageId: "msg_pending", text: "Hello?", ts: pastTime(4100),
+    })
+  );
+  pendingBatch.set(
+    aliceDb.collection("conversations").doc(abPair).collection("messages").doc("msg_pending"),
+    {
+      conversationId: abPair,
+      senderId: ALICE_UID,
+      recipientId: BOB_UID,
+      text: "Hello?",
+      createdAt: pastTime(4100),
+    }
+  );
+  await assertFails(pendingBatch.commit());
+
+  // Bob accepts the friend request
+  await assertSucceeds(
+    bobDb.collection("friendships").doc(abPair).update({
+      status: "accepted",
+      updatedAt: pastTime(4000),
+    })
+  );
+
+  // Blank/whitespace message and >500-char message are rejected
+  const badLenTs = pastTime(3800);
+  const blankBatch = aliceDb.batch();
+  blankBatch.set(
+    aliceDb.collection("conversations").doc(abPair),
+    makeInitialConversationPayload({
+      u1, n1: "Alice", un1: "alice_zen",
+      u2, n2: "Bob", un2: "bob_zen",
+      senderId: ALICE_UID, messageId: "msg_blank", text: "   ", ts: badLenTs,
+    })
+  );
+  blankBatch.set(
+    aliceDb.collection("conversations").doc(abPair).collection("messages").doc("msg_blank"),
+    {
+      conversationId: abPair,
+      senderId: ALICE_UID,
+      recipientId: BOB_UID,
+      text: "   ",
+      createdAt: badLenTs,
+    }
+  );
+  await assertFails(blankBatch.commit());
+
+  const tooLongText = "a".repeat(501);
+  const longBatch = aliceDb.batch();
+  longBatch.set(
+    aliceDb.collection("conversations").doc(abPair),
+    makeInitialConversationPayload({
+      u1, n1: "Alice", un1: "alice_zen",
+      u2, n2: "Bob", un2: "bob_zen",
+      senderId: ALICE_UID, messageId: "msg_long", text: tooLongText, ts: badLenTs,
+    })
+  );
+  longBatch.set(
+    aliceDb.collection("conversations").doc(abPair).collection("messages").doc("msg_long"),
+    {
+      conversationId: abPair,
+      senderId: ALICE_UID,
+      recipientId: BOB_UID,
+      text: tooLongText,
+      createdAt: badLenTs,
+    }
+  );
+  await assertFails(longBatch.commit());
+
+  // Valid first message from Alice succeeds atomically
+  const msg1Ts = pastTime(3500);
+  const firstBatch = aliceDb.batch();
+  firstBatch.set(
+    aliceDb.collection("conversations").doc(abPair),
+    makeInitialConversationPayload({
+      u1, n1: "Alice", un1: "alice_zen",
+      u2, n2: "Bob", un2: "bob_zen",
+      senderId: ALICE_UID, messageId: "msg_1", text: "Ready for a Hard puzzle?", ts: msg1Ts,
+    })
+  );
+  firstBatch.set(
+    aliceDb.collection("conversations").doc(abPair).collection("messages").doc("msg_1"),
+    {
+      conversationId: abPair,
+      senderId: ALICE_UID,
+      recipientId: BOB_UID,
+      text: "Ready for a Hard puzzle?",
+      createdAt: msg1Ts,
+    }
+  );
+  await assertSucceeds(firstBatch.commit());
+
+  // Direct message write without updating parent conversation lastMessageId is rejected
+  await assertFails(
+    aliceDb.collection("conversations").doc(abPair).collection("messages").doc("msg_bypass").set({
+      conversationId: abPair,
+      senderId: ALICE_UID,
+      recipientId: BOB_UID,
+      text: "Bypass attempt",
+      createdAt: pastTime(2000),
+    })
+  );
+
+  // Bob lists conversations & reads messages; outsider Charlie is completely denied
+  await assertSucceeds(
+    bobDb.collection("conversations").where("participantIds", "array-contains", BOB_UID).get()
+  );
+  await assertSucceeds(
+    bobDb.collection("conversations").doc(abPair).collection("messages").orderBy("createdAt").get()
+  );
+  await assertFails(charlieDb.collection("conversations").doc(abPair).get());
+  await assertFails(
+    charlieDb.collection("conversations").doc(abPair).collection("messages").get()
+  );
+
+  // Bob marks his own unread count as 0 (succeeds); Alice cannot zero Bob's unread count (fails)
+  await assertFails(
+    aliceDb.collection("conversations").doc(abPair).update({
+      user2UnreadCount: 0,
+      updatedAt: pastTime(2500),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("conversations").doc(abPair).update({
+      user2UnreadCount: 0,
+      updatedAt: pastTime(2400),
+    })
+  );
+
+  // Alice sends a 2nd message >= 1s after msg1Ts (msg1Ts was 3.5s ago) -> SUCCEEDS
+  const msg2Ts = pastTime(200);
+  const secondBatch = aliceDb.batch();
+  secondBatch.update(aliceDb.collection("conversations").doc(abPair), {
+    lastMessageId: "msg_2",
+    lastMessageText: "Let's go!",
+    lastMessageSenderId: ALICE_UID,
+    lastMessageAt: msg2Ts,
+    user1UnreadCount: 0,
+    user2UnreadCount: 1,
+    user1LastSentAt: msg2Ts,
+    updatedAt: msg2Ts,
+  });
+  secondBatch.set(
+    aliceDb.collection("conversations").doc(abPair).collection("messages").doc("msg_2"),
+    {
+      conversationId: abPair,
+      senderId: ALICE_UID,
+      recipientId: BOB_UID,
+      text: "Let's go!",
+      createdAt: msg2Ts,
+    }
+  );
+  await assertSucceeds(secondBatch.commit());
+
+  // Rate limit: Alice tries to send a 3rd message < 1s after msg2Ts -> REJECTED by backend rule!
+  const msg3Ts = pastTime(50);
+  const rapidBatch = aliceDb.batch();
+  rapidBatch.update(aliceDb.collection("conversations").doc(abPair), {
+    lastMessageId: "msg_3_spam",
+    lastMessageText: "Spam spam spam",
+    lastMessageSenderId: ALICE_UID,
+    lastMessageAt: msg3Ts,
+    user1UnreadCount: 0,
+    user2UnreadCount: 2,
+    user1LastSentAt: msg3Ts,
+    updatedAt: msg3Ts,
+  });
+  rapidBatch.set(
+    aliceDb.collection("conversations").doc(abPair).collection("messages").doc("msg_3_spam"),
+    {
+      conversationId: abPair,
+      senderId: ALICE_UID,
+      recipientId: BOB_UID,
+      text: "Spam spam spam",
+      createdAt: msg3Ts,
+    }
+  );
+  await assertFails(rapidBatch.commit());
+
+  // Messages are immutable (update/delete denied)
+  await assertFails(
+    aliceDb.collection("conversations").doc(abPair).collection("messages").doc("msg_1").update({
+      text: "Edited",
+    })
+  );
+  await assertFails(
+    aliceDb.collection("conversations").doc(abPair).collection("messages").doc("msg_1").delete()
+  );
+});
+
+// --- 6. BLOCK & REPORT CONTROLS (STOPS MESSAGES & INVITES IN BOTH DIRECTIONS) ---
+
+test("Block & Report: blocking stops new messages, friend requests, and invites; reports private to reporter", async () => {
+  await seedUserWithUsername(ALICE_UID, "Alice", "alice_zen");
+  await seedUserWithUsername(BOB_UID, "Bob", "bob_zen");
+  await seedUserWithUsername(CHARLIE_UID, "Charlie", "charlie_zen");
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const abPair = pairId(ALICE_UID, BOB_UID);
+  const [u1, u2] = ALICE_UID < BOB_UID ? [ALICE_UID, BOB_UID] : [BOB_UID, ALICE_UID];
+  const blockId = `${ALICE_UID}__${BOB_UID}`;
+
+  // Seed accepted friendship between Alice & Bob
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db
+      .collection("friendships")
+      .doc(abPair)
+      .set({
+        ...makeFriendshipPayload(ALICE_UID, "Alice", "alice_zen", BOB_UID, "Bob", "bob_zen", ALICE_UID, pastTime(10000)),
+        status: "accepted",
+      });
+  });
+
+  // Alice blocks Bob
+  await assertSucceeds(
+    aliceDb.collection("blocks").doc(blockId).set({
+      blockerId: ALICE_UID,
+      blockedId: BOB_UID,
+      participantIds: [ALICE_UID, BOB_UID],
+      blockedDisplayName: "Bob",
+      blockedUsername: "bob_zen",
+      createdAt: pastTime(4000),
+    })
+  );
+
+  // Bob CANNOT delete Alice's block; outsider Charlie CANNOT read it
+  await assertFails(bobDb.collection("blocks").doc(blockId).delete());
+  await assertFails(charlieDb.collection("blocks").doc(blockId).get());
+
+  // Blocked pair CANNOT send new messages (either direction)
+  const blockedMsgTs = pastTime(3000);
+  const bobMsgBatch = bobDb.batch();
+  bobMsgBatch.set(
+    bobDb.collection("conversations").doc(abPair),
+    makeInitialConversationPayload({
+      u1, n1: "Alice", un1: "alice_zen",
+      u2, n2: "Bob", un2: "bob_zen",
+      senderId: BOB_UID, messageId: "msg_blocked", text: "Why did you block me?", ts: blockedMsgTs,
+    })
+  );
+  bobMsgBatch.set(
+    bobDb.collection("conversations").doc(abPair).collection("messages").doc("msg_blocked"),
+    {
+      conversationId: abPair,
+      senderId: BOB_UID,
+      recipientId: ALICE_UID,
+      text: "Why did you block me?",
+      createdAt: blockedMsgTs,
+    }
+  );
+  await assertFails(bobMsgBatch.commit());
+
+  // Blocked pair CANNOT send new game invites (either direction)
+  await assertFails(
+    bobDb
+      .collection("friendInvites")
+      .doc(abPair)
+      .set(
+        makeInvitePayload({
+          senderId: BOB_UID,
+          senderDisplayName: "Bob",
+          senderUsername: "bob_zen",
+          recipientId: ALICE_UID,
+          recipientDisplayName: "Alice",
+          recipientUsername: "alice_zen",
+          difficulty: "easy",
+          ts: pastTime(2500),
+          expiresAt: futureTime(),
+        })
+      )
+  );
+  await assertFails(
+    aliceDb
+      .collection("friendInvites")
+      .doc(abPair)
+      .set(
+        makeInvitePayload({
+          senderId: ALICE_UID,
+          senderDisplayName: "Alice",
+          senderUsername: "alice_zen",
+          recipientId: BOB_UID,
+          recipientDisplayName: "Bob",
+          recipientUsername: "bob_zen",
+          difficulty: "easy",
+          ts: pastTime(2400),
+          expiresAt: futureTime(),
+        })
+      )
+  );
+
+  // Alice submits an abuse report
+  await assertSucceeds(
+    aliceDb.collection("reports").doc("report_1").set({
+      reporterId: ALICE_UID,
+      reportedUserId: BOB_UID,
+      reportedDisplayName: "Bob",
+      reportedUsername: "bob_zen",
+      conversationId: abPair,
+      messageId: "msg_1",
+      messageExcerpt: "Rude message excerpt",
+      reason: "harassment",
+      details: "Repeated unwanted messages",
+      status: "open",
+      createdAt: pastTime(2000),
+    })
+  );
+
+  // Reporter can read own report; reported user and outsider CANNOT read; immutable
+  await assertSucceeds(aliceDb.collection("reports").doc("report_1").get());
+  await assertFails(bobDb.collection("reports").doc("report_1").get());
+  await assertFails(charlieDb.collection("reports").doc("report_1").get());
+  await assertFails(aliceDb.collection("reports").doc("report_1").delete());
+
+  // Alice unblocks Bob -> succeeds
+  await assertSucceeds(aliceDb.collection("blocks").doc(blockId).delete());
 });

@@ -27,7 +27,13 @@ sealed interface UsernameLookupOutcome {
     data class Found(
         val player: UsernameClaim,
         val existingPendingInvite: FriendInvite? = null,
-        val activeFriendlyMatchId: String? = null
+        val activeFriendlyMatchId: String? = null,
+        val friendship: Friendship? = null
+    ) : UsernameLookupOutcome
+
+    data class Blocked(
+        val player: UsernameClaim,
+        val blockedByMe: Boolean
     ) : UsernameLookupOutcome
 
     data class NotFound(val searchedUsername: String) : UsernameLookupOutcome
@@ -74,8 +80,36 @@ class FriendInviteRepository(
                 return Result.success(UsernameLookupOutcome.SelfBlocked(normalized))
             }
 
-            // Check if a deterministic pair invite or active friendly match already exists between these two players.
+            // Check directional block status before exposing invite/friend actions.
+            val myBlockSnap = db.collection("blocks")
+                .document(UserBlock.docId(uid, claim.userId))
+                .get()
+                .await()
+            val theirBlockSnap = db.collection("blocks")
+                .document(UserBlock.docId(claim.userId, uid))
+                .get()
+                .await()
+            if (myBlockSnap.exists() || theirBlockSnap.exists()) {
+                return Result.success(
+                    UsernameLookupOutcome.Blocked(
+                        player = claim,
+                        blockedByMe = myBlockSnap.exists()
+                    )
+                )
+            }
+
+            // Check explicit friendship status and existing pair game invite.
             val pairId = UsernameValidator.invitePairId(uid, claim.userId)
+            val friendshipSnap = db.collection("friendships").document(pairId).get().await()
+            val friendship = if (friendshipSnap.exists()) {
+                friendshipSnap.toObject(
+                    Friendship::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+            } else {
+                null
+            }
+
             val inviteSnap = db.collection("friendInvites").document(pairId).get().await()
             var activePending: FriendInvite? = null
             var activeMatchId: String? = null
@@ -109,7 +143,8 @@ class FriendInviteRepository(
                 UsernameLookupOutcome.Found(
                     player = claim,
                     existingPendingInvite = activePending,
-                    activeFriendlyMatchId = activeMatchId
+                    activeFriendlyMatchId = activeMatchId,
+                    friendship = friendship
                 )
             )
         } catch (e: CancellationException) {
@@ -182,6 +217,8 @@ class FriendInviteRepository(
 
             val pairId = UsernameValidator.invitePairId(uid, recipient.userId)
             val inviteRef = db.collection("friendInvites").document(pairId)
+            val myBlockRef = db.collection("blocks").document(UserBlock.docId(uid, recipient.userId))
+            val theirBlockRef = db.collection("blocks").document(UserBlock.docId(recipient.userId, uid))
             docPath = inviteRef.path
 
             val safeSenderName = senderProfile.displayName.trim().ifBlank { "Zen Player" }.take(50)
@@ -192,8 +229,16 @@ class FriendInviteRepository(
             val safeRecipientUsername = UsernameValidator.normalize(recipient.username)
 
             val created = db.runTransaction { transaction ->
+                val myBlockSnap = transaction.get(myBlockRef)
+                val theirBlockSnap = transaction.get(theirBlockRef)
                 val existingSnap = transaction.get(inviteRef)
                 val nowMillis = System.currentTimeMillis()
+
+                if (myBlockSnap.exists() || theirBlockSnap.exists()) {
+                    throw InviteConflictException(
+                        "Invites and messages are blocked between you and @$safeRecipientUsername."
+                    )
+                }
 
                 if (existingSnap.exists()) {
                     val existing = existingSnap.toObject(

@@ -87,13 +87,21 @@ data class FriendInvite(
     fun difficultyEnum(): Difficulty =
         Difficulty.entries.firstOrNull { it.id == difficulty } ?: Difficulty.EASY
 
+    private fun effectiveExpiresAtMillis(): Long? {
+        val createdMillis = createdAt?.toDate()?.time
+        if (createdMillis != null) {
+            return createdMillis + INVITE_TTL_MS
+        }
+        return expiresAt?.toDate()?.time
+    }
+
     fun isExpiredAt(nowMillis: Long): Boolean {
-        val expMillis = expiresAt?.toDate()?.time ?: return false
+        val expMillis = effectiveExpiresAtMillis() ?: return false
         return nowMillis >= expMillis
     }
 
     fun remainingSecondsAt(nowMillis: Long): Long {
-        val expMillis = expiresAt?.toDate()?.time ?: return 0L
+        val expMillis = effectiveExpiresAtMillis() ?: return 0L
         return ((expMillis - nowMillis) / 1000L).coerceAtLeast(0L)
     }
 

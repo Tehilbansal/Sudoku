@@ -23,7 +23,12 @@ sealed interface LookupUiState {
     data class Found(
         val player: UsernameClaim,
         val existingPendingInvite: FriendInvite? = null,
-        val activeFriendlyMatchId: String? = null
+        val activeFriendlyMatchId: String? = null,
+        val friendship: Friendship? = null
+    ) : LookupUiState
+    data class Blocked(
+        val player: UsernameClaim,
+        val blockedByMe: Boolean
     ) : LookupUiState
     data class NotFound(val searchedUsername: String) : LookupUiState
     data class SelfBlocked(val username: String) : LookupUiState
@@ -173,7 +178,12 @@ class FriendsViewModel(
                     is UsernameLookupOutcome.Found -> LookupUiState.Found(
                         player = outcome.player,
                         existingPendingInvite = outcome.existingPendingInvite,
-                        activeFriendlyMatchId = outcome.activeFriendlyMatchId
+                        activeFriendlyMatchId = outcome.activeFriendlyMatchId,
+                        friendship = outcome.friendship
+                    )
+                    is UsernameLookupOutcome.Blocked -> LookupUiState.Blocked(
+                        player = outcome.player,
+                        blockedByMe = outcome.blockedByMe
                     )
                     is UsernameLookupOutcome.NotFound -> LookupUiState.NotFound(outcome.searchedUsername)
                     is UsernameLookupOutcome.SelfBlocked -> LookupUiState.SelfBlocked(outcome.username)

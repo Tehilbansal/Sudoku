@@ -15,80 +15,31 @@
         },
         "displayName": {
           "type": "string",
-          "description": "Public display name shown in matches, invites, search results, and leaderboards."
+          "description": "Public display name shown in matches, invites, search results, chat, and leaderboards."
         },
         "username": {
           "type": "string",
           "description": "Normalized lowercase unique handle (3-20 chars, a-z, 0-9, underscore) or empty string if unclaimed."
         },
-        "easyRating": {
-          "type": "integer",
-          "description": "Independent Elo rating for Easy difficulty (starts at 1200)."
-        },
-        "easyWins": {
-          "type": "integer",
-          "description": "Total ranked online wins on Easy difficulty."
-        },
-        "easyLosses": {
-          "type": "integer",
-          "description": "Total ranked online losses on Easy difficulty."
-        },
-        "mediumRating": {
-          "type": "integer",
-          "description": "Independent Elo rating for Medium difficulty (starts at 1200)."
-        },
-        "mediumWins": {
-          "type": "integer",
-          "description": "Total ranked online wins on Medium difficulty."
-        },
-        "mediumLosses": {
-          "type": "integer",
-          "description": "Total ranked online losses on Medium difficulty."
-        },
-        "hardRating": {
-          "type": "integer",
-          "description": "Independent Elo rating for Hard difficulty (starts at 1200)."
-        },
-        "hardWins": {
-          "type": "integer",
-          "description": "Total ranked online wins on Hard difficulty."
-        },
-        "hardLosses": {
-          "type": "integer",
-          "description": "Total ranked online losses on Hard difficulty."
-        },
-        "lastAppliedMatchId": {
-          "type": "string",
-          "description": "Most recently applied completed ranked match ID to prevent double Elo updates."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp written with FieldValue.serverTimestamp()."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp written with FieldValue.serverTimestamp()."
-        }
+        "easyRating": { "type": "integer" },
+        "easyWins": { "type": "integer" },
+        "easyLosses": { "type": "integer" },
+        "mediumRating": { "type": "integer" },
+        "mediumWins": { "type": "integer" },
+        "mediumLosses": { "type": "integer" },
+        "hardRating": { "type": "integer" },
+        "hardWins": { "type": "integer" },
+        "hardLosses": { "type": "integer" },
+        "lastAppliedMatchId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "userId",
-        "accountName",
-        "displayName",
-        "username",
-        "easyRating",
-        "easyWins",
-        "easyLosses",
-        "mediumRating",
-        "mediumWins",
-        "mediumLosses",
-        "hardRating",
-        "hardWins",
-        "hardLosses",
-        "lastAppliedMatchId",
-        "createdAt",
-        "updatedAt"
+        "userId", "accountName", "displayName", "username",
+        "easyRating", "easyWins", "easyLosses",
+        "mediumRating", "mediumWins", "mediumLosses",
+        "hardRating", "hardWins", "hardLosses",
+        "lastAppliedMatchId", "createdAt", "updatedAt"
       ]
     },
     "UsernameClaim": {
@@ -96,170 +47,180 @@
       "description": "Atomic unique username registry keyed by normalized lowercase username. Supports exact lookup only (no list) and contains only public identity fields (no email, no private accountName).",
       "type": "object",
       "properties": {
-        "username": {
-          "type": "string",
-          "description": "Normalized lowercase username matching the document ID."
+        "username": { "type": "string" },
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["username", "userId", "displayName", "createdAt", "updatedAt"]
+    },
+    "Friendship": {
+      "title": "Friendship",
+      "description": "Explicit friend relationship between two players keyed deterministically by sorted UID pair (user1Id__user2Id). Only accepted friendships unlock private direct messaging.",
+      "type": "object",
+      "properties": {
+        "user1Id": { "type": "string", "description": "Lexicographically smaller Firebase UID." },
+        "user2Id": { "type": "string", "description": "Lexicographically larger Firebase UID." },
+        "participantIds": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Two-element list [user1Id, user2Id] for single-field array-contains queries."
         },
-        "userId": {
+        "requesterId": { "type": "string", "description": "UID of the player who sent the latest friend request." },
+        "user1DisplayName": { "type": "string" },
+        "user1Username": { "type": "string" },
+        "user2DisplayName": { "type": "string" },
+        "user2Username": { "type": "string" },
+        "status": {
           "type": "string",
-          "description": "Owner Firebase UID."
+          "enum": ["pending", "accepted", "declined", "cancelled"]
         },
-        "displayName": {
-          "type": "string",
-          "description": "Public display name shown when a friend looks up this username."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp written with FieldValue.serverTimestamp()."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp written with FieldValue.serverTimestamp()."
-        }
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "username",
-        "userId",
-        "displayName",
-        "createdAt",
-        "updatedAt"
+        "user1Id", "user2Id", "participantIds", "requesterId",
+        "user1DisplayName", "user1Username", "user2DisplayName", "user2Username",
+        "status", "createdAt", "updatedAt"
       ]
+    },
+    "UserBlock": {
+      "title": "UserBlock",
+      "description": "Directional user block record keyed by blockerId__blockedId. Stops new friend requests, game invites, and direct messages in both directions.",
+      "type": "object",
+      "properties": {
+        "blockerId": { "type": "string" },
+        "blockedId": { "type": "string" },
+        "participantIds": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "blockedDisplayName": { "type": "string" },
+        "blockedUsername": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "blockerId", "blockedId", "participantIds",
+        "blockedDisplayName", "blockedUsername", "createdAt"
+      ]
+    },
+    "UserReport": {
+      "title": "UserReport",
+      "description": "Append-only abuse or misconduct report readable only by the submitting reporter.",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string" },
+        "reportedUserId": { "type": "string" },
+        "reportedDisplayName": { "type": "string" },
+        "reportedUsername": { "type": "string" },
+        "conversationId": { "type": "string" },
+        "messageId": { "type": "string" },
+        "messageExcerpt": { "type": "string" },
+        "reason": {
+          "type": "string",
+          "enum": ["harassment", "spam", "inappropriate", "cheating", "other"]
+        },
+        "details": { "type": "string" },
+        "status": { "type": "string", "enum": ["open"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "reporterId", "reportedUserId", "reportedDisplayName", "reportedUsername",
+        "conversationId", "messageId", "messageExcerpt",
+        "reason", "details", "status", "createdAt"
+      ]
+    },
+    "ChatConversation": {
+      "title": "ChatConversation",
+      "description": "Private 1-on-1 conversation header between two accepted friends keyed by sorted UID pair (user1Id__user2Id). Tracks latest message preview, unread counters, and per-sender server rate-limit timestamps.",
+      "type": "object",
+      "properties": {
+        "user1Id": { "type": "string" },
+        "user2Id": { "type": "string" },
+        "participantIds": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "user1DisplayName": { "type": "string" },
+        "user1Username": { "type": "string" },
+        "user2DisplayName": { "type": "string" },
+        "user2Username": { "type": "string" },
+        "lastMessageId": { "type": "string" },
+        "lastMessageText": { "type": "string" },
+        "lastMessageSenderId": { "type": "string" },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "user1UnreadCount": { "type": "integer" },
+        "user2UnreadCount": { "type": "integer" },
+        "user1LastSentAt": { "type": "string", "format": "date-time" },
+        "user2LastSentAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "user1Id", "user2Id", "participantIds",
+        "user1DisplayName", "user1Username", "user2DisplayName", "user2Username",
+        "lastMessageId", "lastMessageText", "lastMessageSenderId", "lastMessageAt",
+        "user1UnreadCount", "user2UnreadCount", "createdAt", "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Immutable private direct message stored under /conversations/{pairId}/messages/{messageId}. Strictly restricted to the two accepted, unblocked participants.",
+      "type": "object",
+      "properties": {
+        "conversationId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "recipientId": { "type": "string" },
+        "text": { "type": "string", "description": "Message body (1-500 characters)." },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["conversationId", "senderId", "recipientId", "text", "createdAt"]
     },
     "FriendInvite": {
       "title": "FriendInvite",
       "description": "Private 1v1 friendly game invite keyed deterministically by sorted player UID pair (uidA__uidB) to prevent duplicate concurrent pending invites.",
       "type": "object",
       "properties": {
-        "senderId": {
-          "type": "string",
-          "description": "Firebase UID of the player who sent the invite."
-        },
-        "senderDisplayName": {
-          "type": "string",
-          "description": "Public display name of the sender."
-        },
-        "senderUsername": {
-          "type": "string",
-          "description": "Public username of the sender (may be empty if sender has not claimed one)."
-        },
-        "recipientId": {
-          "type": "string",
-          "description": "Firebase UID of the invited recipient (must differ from senderId)."
-        },
-        "recipientDisplayName": {
-          "type": "string",
-          "description": "Public display name of the recipient."
-        },
-        "recipientUsername": {
-          "type": "string",
-          "description": "Exact normalized username of the recipient."
-        },
-        "difficulty": {
-          "type": "string",
-          "enum": ["easy", "medium", "hard"],
-          "description": "Requested puzzle toughness level."
-        },
-        "status": {
-          "type": "string",
-          "enum": ["pending", "accepted", "declined", "cancelled", "expired"],
-          "description": "Invite lifecycle state."
-        },
-        "matchId": {
-          "type": "string",
-          "description": "Created friendly match ID when accepted, or empty string otherwise."
-        },
-        "expiresAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Expiration timestamp after which a pending invite cannot be accepted."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp written with FieldValue.serverTimestamp()."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp written with FieldValue.serverTimestamp()."
-        }
+        "senderId": { "type": "string" },
+        "senderDisplayName": { "type": "string" },
+        "senderUsername": { "type": "string" },
+        "recipientId": { "type": "string" },
+        "recipientDisplayName": { "type": "string" },
+        "recipientUsername": { "type": "string" },
+        "difficulty": { "type": "string", "enum": ["easy", "medium", "hard"] },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined", "cancelled", "expired"] },
+        "matchId": { "type": "string" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "senderId",
-        "senderDisplayName",
-        "senderUsername",
-        "recipientId",
-        "recipientDisplayName",
-        "recipientUsername",
-        "difficulty",
-        "status",
-        "matchId",
-        "expiresAt",
-        "createdAt",
-        "updatedAt"
+        "senderId", "senderDisplayName", "senderUsername",
+        "recipientId", "recipientDisplayName", "recipientUsername",
+        "difficulty", "status", "matchId", "expiresAt", "createdAt", "updatedAt"
       ]
     },
     "LeaderboardEntry": {
       "title": "LeaderboardEntry",
-      "description": "Per-difficulty ranked leaderboard entry storing a player's independent rating and win-loss record for one toughness tier. Never affected by friendly matches.",
+      "description": "Per-difficulty ranked leaderboard entry storing a player's independent rating and win-loss record for one toughness tier. Never affected by friendly matches or chat.",
       "type": "object",
       "properties": {
-        "userId": {
-          "type": "string",
-          "description": "Authenticated Firebase UID of the player."
-        },
-        "displayName": {
-          "type": "string",
-          "description": "Public display name shown on the leaderboard."
-        },
-        "username": {
-          "type": "string",
-          "description": "Optional public username handle."
-        },
-        "difficulty": {
-          "type": "string",
-          "enum": ["easy", "medium", "hard"],
-          "description": "Toughness tier for this leaderboard."
-        },
-        "rating": {
-          "type": "integer",
-          "description": "Current Elo rating for this difficulty level."
-        },
-        "wins": {
-          "type": "integer",
-          "description": "Total ranked online wins at this difficulty level."
-        },
-        "losses": {
-          "type": "integer",
-          "description": "Total ranked online losses at this difficulty level."
-        },
-        "lastAppliedMatchId": {
-          "type": "string",
-          "description": "Most recently applied completed ranked match ID for idempotency."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp written with FieldValue.serverTimestamp()."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp written with FieldValue.serverTimestamp()."
-        }
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "username": { "type": "string" },
+        "difficulty": { "type": "string", "enum": ["easy", "medium", "hard"] },
+        "rating": { "type": "integer" },
+        "wins": { "type": "integer" },
+        "losses": { "type": "integer" },
+        "lastAppliedMatchId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "userId",
-        "displayName",
-        "difficulty",
-        "rating",
-        "wins",
-        "losses",
-        "lastAppliedMatchId",
-        "createdAt",
-        "updatedAt"
+        "userId", "displayName", "difficulty",
+        "rating", "wins", "losses",
+        "lastAppliedMatchId", "createdAt", "updatedAt"
       ]
     },
     "QueueEntry": {
@@ -267,52 +228,18 @@
       "description": "Active ranked matchmaking queue entry partitioned by difficulty level for rating-based opponent discovery.",
       "type": "object",
       "properties": {
-        "userId": {
-          "type": "string",
-          "description": "Authenticated Firebase UID of the waiting player."
-        },
-        "displayName": {
-          "type": "string",
-          "description": "Public display name of the waiting player."
-        },
-        "difficulty": {
-          "type": "string",
-          "enum": ["easy", "medium", "hard"],
-          "description": "Toughness tier queued for."
-        },
-        "rating": {
-          "type": "integer",
-          "description": "Player's Elo rating for the selected difficulty."
-        },
-        "status": {
-          "type": "string",
-          "enum": ["waiting", "matched"],
-          "description": "Queue status."
-        },
-        "matchId": {
-          "type": "string",
-          "description": "Assigned match document ID once paired, or empty string while waiting."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp written with FieldValue.serverTimestamp()."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Heartbeat server timestamp written with FieldValue.serverTimestamp()."
-        }
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "difficulty": { "type": "string", "enum": ["easy", "medium", "hard"] },
+        "rating": { "type": "integer" },
+        "status": { "type": "string", "enum": ["waiting", "matched"] },
+        "matchId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "userId",
-        "displayName",
-        "difficulty",
-        "rating",
-        "status",
-        "matchId",
-        "createdAt",
-        "updatedAt"
+        "userId", "displayName", "difficulty", "rating",
+        "status", "matchId", "createdAt", "updatedAt"
       ]
     },
     "OnlineMatch": {
@@ -320,124 +247,38 @@
       "description": "Real-time 1v1 Sudoku race (ranked or friendly) sharing one unique-solution puzzle between two participants.",
       "type": "object",
       "properties": {
-        "matchType": {
-          "type": "string",
-          "enum": ["ranked", "friendly"],
-          "description": "Whether this match is ranked (affects Elo/leaderboards) or friendly (unranked)."
-        },
-        "inviteId": {
-          "type": "string",
-          "description": "Source friendInvites document ID for friendly matches, or empty string for ranked matches."
-        },
-        "difficulty": {
-          "type": "string",
-          "enum": ["easy", "medium", "hard"],
-          "description": "Toughness level of this match."
-        },
-        "player1Id": {
-          "type": "string",
-          "description": "UID of Player 1."
-        },
-        "player2Id": {
-          "type": "string",
-          "description": "UID of Player 2."
-        },
-        "player1Name": {
-          "type": "string",
-          "description": "Public display name of Player 1."
-        },
-        "player2Name": {
-          "type": "string",
-          "description": "Public display name of Player 2."
-        },
-        "player1Rating": {
-          "type": "integer",
-          "description": "Pre-match Elo rating of Player 1 for this difficulty."
-        },
-        "player2Rating": {
-          "type": "integer",
-          "description": "Pre-match Elo rating of Player 2 for this difficulty."
-        },
-        "puzzleDigits": {
-          "type": "string",
-          "description": "81-character string of initial clues (0 for empty cells)."
-        },
-        "solutionDigits": {
-          "type": "string",
-          "description": "81-character string of the verified unique solution (digits 1-9)."
-        },
-        "editableCount": {
-          "type": "integer",
-          "description": "Number of empty cells that must be solved to win."
-        },
-        "status": {
-          "type": "string",
-          "enum": ["active", "completed"],
-          "description": "Current match lifecycle state."
-        },
-        "player1Solved": {
-          "type": "integer",
-          "description": "Live count of editable cells solved correctly by Player 1."
-        },
-        "player2Solved": {
-          "type": "integer",
-          "description": "Live count of editable cells solved correctly by Player 2."
-        },
-        "player1Mistakes": {
-          "type": "integer",
-          "description": "Live mistake count for Player 1 (max 3)."
-        },
-        "player2Mistakes": {
-          "type": "integer",
-          "description": "Live mistake count for Player 2 (max 3)."
-        },
-        "winnerId": {
-          "type": "string",
-          "description": "UID of the winning player once completed, or empty string while active."
-        },
-        "finishReason": {
-          "type": "string",
-          "enum": ["", "solved", "mistakes", "forfeit"],
-          "description": "How the match ended."
-        },
-        "winnerTimeSeconds": {
-          "type": "integer",
-          "description": "Elapsed seconds at match completion."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp written with FieldValue.serverTimestamp()."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp written with FieldValue.serverTimestamp()."
-        }
+        "matchType": { "type": "string", "enum": ["ranked", "friendly"] },
+        "inviteId": { "type": "string" },
+        "difficulty": { "type": "string", "enum": ["easy", "medium", "hard"] },
+        "player1Id": { "type": "string" },
+        "player2Id": { "type": "string" },
+        "player1Name": { "type": "string" },
+        "player2Name": { "type": "string" },
+        "player1Rating": { "type": "integer" },
+        "player2Rating": { "type": "integer" },
+        "puzzleDigits": { "type": "string" },
+        "solutionDigits": { "type": "string" },
+        "editableCount": { "type": "integer" },
+        "status": { "type": "string", "enum": ["active", "completed"] },
+        "player1Solved": { "type": "integer" },
+        "player2Solved": { "type": "integer" },
+        "player1Mistakes": { "type": "integer" },
+        "player2Mistakes": { "type": "integer" },
+        "winnerId": { "type": "string" },
+        "finishReason": { "type": "string", "enum": ["", "solved", "mistakes", "forfeit"] },
+        "winnerTimeSeconds": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "matchType",
-        "inviteId",
-        "difficulty",
-        "player1Id",
-        "player2Id",
-        "player1Name",
-        "player2Name",
-        "player1Rating",
-        "player2Rating",
-        "puzzleDigits",
-        "solutionDigits",
-        "editableCount",
-        "status",
-        "player1Solved",
-        "player2Solved",
-        "player1Mistakes",
-        "player2Mistakes",
-        "winnerId",
-        "finishReason",
-        "winnerTimeSeconds",
-        "createdAt",
-        "updatedAt"
+        "matchType", "inviteId", "difficulty",
+        "player1Id", "player2Id", "player1Name", "player2Name",
+        "player1Rating", "player2Rating",
+        "puzzleDigits", "solutionDigits", "editableCount",
+        "status", "player1Solved", "player2Solved",
+        "player1Mistakes", "player2Mistakes",
+        "winnerId", "finishReason", "winnerTimeSeconds",
+        "createdAt", "updatedAt"
       ]
     }
   },
@@ -450,9 +291,29 @@
       "schema": { "$ref": "#/entities/UsernameClaim" },
       "description": "Atomic unique username registry supporting exact lookup only (no list, zero PII)."
     },
+    "/friendships/{pairId}": {
+      "schema": { "$ref": "#/entities/Friendship" },
+      "description": "Explicit friend request and accepted friendship state keyed by sorted UID pair."
+    },
+    "/blocks/{blockId}": {
+      "schema": { "$ref": "#/entities/UserBlock" },
+      "description": "Directional user block records keyed by blockerId__blockedId."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/UserReport" },
+      "description": "Append-only abuse reports private to the submitting reporter."
+    },
+    "/conversations/{pairId}": {
+      "schema": { "$ref": "#/entities/ChatConversation" },
+      "description": "Private 1-on-1 conversation summaries between accepted friends."
+    },
+    "/conversations/{pairId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Private direct messages strictly restricted to the two accepted, unblocked participants."
+    },
     "/friendInvites/{inviteId}": {
       "schema": { "$ref": "#/entities/FriendInvite" },
-      "description": "Private 1v1 friendly game invites keyed deterministically by sorted UID pair to block duplicate pending invites."
+      "description": "Private 1v1 friendly game invites keyed deterministically by sorted UID pair."
     },
     "/leaderboards/{difficulty}/entries/{userId}": {
       "schema": { "$ref": "#/entities/LeaderboardEntry" },
