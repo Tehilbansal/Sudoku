@@ -19,7 +19,9 @@ sealed interface UiState<out T> {
 data class PlayerProfile(
     @DocumentId val id: String = "",
     val userId: String = "",
-    val displayName: String = "Player",
+    val accountName: String = "",
+    val displayName: String = "Zen Player",
+    val username: String = "",
     val easyRating: Long = EloRatingCalculator.INITIAL_RATING.toLong(),
     val easyWins: Long = 0L,
     val easyLosses: Long = 0L,
@@ -33,6 +35,8 @@ data class PlayerProfile(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    fun effectiveAccountName(): String = accountName.ifBlank { displayName.ifBlank { "Zen Player" } }
+
     fun ratingFor(difficulty: Difficulty): Int = when (difficulty) {
         Difficulty.EASY -> easyRating.toInt()
         Difficulty.MEDIUM -> mediumRating.toInt()
@@ -54,10 +58,70 @@ data class PlayerProfile(
 
 @Keep
 @IgnoreExtraProperties
+data class UsernameClaim(
+    @DocumentId val id: String = "",
+    val username: String = "",
+    val userId: String = "",
+    val displayName: String = "Zen Player",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FriendInvite(
+    @DocumentId val id: String = "",
+    val senderId: String = "",
+    val senderDisplayName: String = "Zen Player",
+    val senderUsername: String = "",
+    val recipientId: String = "",
+    val recipientDisplayName: String = "Zen Player",
+    val recipientUsername: String = "",
+    val difficulty: String = Difficulty.EASY.id,
+    val status: String = STATUS_PENDING,
+    val matchId: String = "",
+    val expiresAt: Timestamp? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun difficultyEnum(): Difficulty =
+        Difficulty.entries.firstOrNull { it.id == difficulty } ?: Difficulty.EASY
+
+    fun isExpiredAt(nowMillis: Long): Boolean {
+        val expMillis = expiresAt?.toDate()?.time ?: return false
+        return nowMillis >= expMillis
+    }
+
+    fun remainingSecondsAt(nowMillis: Long): Long {
+        val expMillis = expiresAt?.toDate()?.time ?: return 0L
+        return ((expMillis - nowMillis) / 1000L).coerceAtLeast(0L)
+    }
+
+    fun effectiveStatusAt(nowMillis: Long): String {
+        return if (status == STATUS_PENDING && isExpiredAt(nowMillis)) {
+            STATUS_EXPIRED
+        } else {
+            status
+        }
+    }
+
+    companion object {
+        const val STATUS_PENDING = "pending"
+        const val STATUS_ACCEPTED = "accepted"
+        const val STATUS_DECLINED = "declined"
+        const val STATUS_CANCELLED = "cancelled"
+        const val STATUS_EXPIRED = "expired"
+        const val INVITE_TTL_MS = 10 * 60 * 1000L // 10 minutes
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
 data class LeaderboardEntry(
     @DocumentId val id: String = "",
     val userId: String = "",
-    val displayName: String = "Player",
+    val displayName: String = "Zen Player",
+    val username: String = "",
     val difficulty: String = Difficulty.EASY.id,
     val rating: Long = EloRatingCalculator.INITIAL_RATING.toLong(),
     val wins: Long = 0L,
@@ -72,7 +136,7 @@ data class LeaderboardEntry(
 data class QueueEntry(
     @DocumentId val id: String = "",
     val userId: String = "",
-    val displayName: String = "Player",
+    val displayName: String = "Zen Player",
     val difficulty: String = Difficulty.EASY.id,
     val rating: Long = EloRatingCalculator.INITIAL_RATING.toLong(),
     val status: String = "waiting",
@@ -85,6 +149,8 @@ data class QueueEntry(
 @IgnoreExtraProperties
 data class OnlineMatch(
     @DocumentId val id: String = "",
+    val matchType: String = MATCH_TYPE_RANKED,
+    val inviteId: String = "",
     val difficulty: String = Difficulty.EASY.id,
     val player1Id: String = "",
     val player2Id: String = "",
@@ -106,6 +172,8 @@ data class OnlineMatch(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    fun isFriendlyMatch(): Boolean = matchType == MATCH_TYPE_FRIENDLY
+
     fun difficultyEnum(): Difficulty =
         Difficulty.entries.firstOrNull { it.id == difficulty } ?: Difficulty.EASY
 
@@ -142,5 +210,10 @@ data class OnlineMatch(
                 isGiven = clue != 0
             )
         }
+    }
+
+    companion object {
+        const val MATCH_TYPE_RANKED = "ranked"
+        const val MATCH_TYPE_FRIENDLY = "friendly"
     }
 }

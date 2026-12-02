@@ -69,6 +69,7 @@ fun OnlineHubScreen(
     selectedLeaderboardDifficulty: Difficulty,
     currentUserId: String,
     displayName: String,
+    isOnline: Boolean,
     isDarkTheme: Boolean,
     errorMessage: String?,
     onFindMatch: (Difficulty) -> Unit,
@@ -100,10 +101,17 @@ fun OnlineHubScreen(
             item(key = "online_header") {
                 OnlineHeaderBar(
                     displayName = profile.displayName.ifBlank { displayName },
+                    username = profile.username,
                     isDarkTheme = isDarkTheme,
                     onToggleTheme = onToggleTheme,
                     onSignOutClick = { showSignOutDialog = true }
                 )
+            }
+
+            if (!isOnline) {
+                item(key = "online_offline_banner") {
+                    OfflineNoticeBanner(testTag = "online_offline_banner")
+                }
             }
 
             if (errorMessage != null) {
@@ -319,6 +327,7 @@ fun OnlineHubScreen(
 @Composable
 private fun OnlineHeaderBar(
     displayName: String,
+    username: String,
     isDarkTheme: Boolean,
     onToggleTheme: () -> Unit,
     onSignOutClick: () -> Unit
@@ -335,7 +344,7 @@ private fun OnlineHeaderBar(
                 color = MaterialTheme.colorScheme.onBackground
             )
             Text(
-                text = displayName,
+                text = if (username.isNotBlank()) "$displayName • @$username" else displayName,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -674,14 +683,23 @@ private fun LeaderboardRow(
                     }
                 }
                 Text(
-                    text = stringResource(
-                        R.string.online_wl_record,
-                        entry.wins.toInt(),
-                        entry.losses.toInt()
-                    ),
+                    text = buildString {
+                        if (entry.username.isNotBlank()) {
+                            append("@${entry.username} • ")
+                        }
+                        append(
+                            stringResource(
+                                R.string.online_wl_record,
+                                entry.wins.toInt(),
+                                entry.losses.toInt()
+                            )
+                        )
+                    },
                     fontFamily = JetBrainsMonoFamily,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 

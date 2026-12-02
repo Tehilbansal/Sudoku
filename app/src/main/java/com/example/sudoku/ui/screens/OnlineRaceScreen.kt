@@ -137,6 +137,7 @@ fun OnlineRaceScreen(
         }
 
         val difficulty = match.difficultyEnum()
+        val isFriendly = match.isFriendlyMatch()
         val editableTotal = match.editableCount.toInt().coerceAtLeast(1)
         val opponentName = match.opponentName(currentUserId)
         val myRating = match.myRating(currentUserId)
@@ -153,6 +154,7 @@ fun OnlineRaceScreen(
         ) {
             RaceTopBar(
                 difficulty = difficulty,
+                isFriendly = isFriendly,
                 elapsedSeconds = flowState.raceElapsedSeconds,
                 isDarkTheme = isDarkTheme,
                 canResign = isActive,
@@ -203,6 +205,7 @@ fun OnlineRaceScreen(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             HeadToHeadProgressCard(
+                                isFriendly = isFriendly,
                                 myRating = myRating,
                                 mySolved = flowState.mySolvedCount,
                                 myMistakes = flowState.myMistakes,
@@ -240,6 +243,7 @@ fun OnlineRaceScreen(
                         verticalArrangement = Arrangement.SpaceBetween
                     ) {
                         HeadToHeadProgressCard(
+                            isFriendly = isFriendly,
                             myRating = myRating,
                             mySolved = flowState.mySolvedCount,
                             myMistakes = flowState.myMistakes,
@@ -297,8 +301,23 @@ fun OnlineRaceScreen(
             val diffLabel = stringResource(difficulty.labelRes)
             AlertDialog(
                 onDismissRequest = onDismissResign,
-                title = { Text(stringResource(R.string.race_resign_title)) },
-                text = { Text(stringResource(R.string.race_resign_message, diffLabel)) },
+                title = {
+                    Text(
+                        stringResource(
+                            if (isFriendly) R.string.race_friendly_resign_title
+                            else R.string.race_resign_title
+                        )
+                    )
+                },
+                text = {
+                    Text(
+                        stringResource(
+                            if (isFriendly) R.string.race_friendly_resign_message
+                            else R.string.race_resign_message,
+                            diffLabel
+                        )
+                    )
+                },
                 confirmButton = {
                     Button(
                         onClick = onConfirmResign,
@@ -331,6 +350,7 @@ fun OnlineRaceScreen(
 @Composable
 private fun RaceTopBar(
     difficulty: Difficulty,
+    isFriendly: Boolean,
     elapsedSeconds: Long,
     isDarkTheme: Boolean,
     canResign: Boolean,
@@ -342,21 +362,50 @@ private fun RaceTopBar(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Surface(
-            shape = CircleShape,
-            color = difficulty.containerColor(),
-            border = BorderStroke(1.dp, difficulty.accentColor().copy(alpha = 0.35f))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Surface(
+                shape = CircleShape,
+                color = difficulty.containerColor(),
+                border = BorderStroke(1.dp, difficulty.accentColor().copy(alpha = 0.35f))
             ) {
-                ToughnessPips(difficulty = difficulty)
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ToughnessPips(difficulty = difficulty)
+                    Text(
+                        text = stringResource(difficulty.labelRes),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = difficulty.accentColor()
+                    )
+                }
+            }
+
+            Surface(
+                shape = CircleShape,
+                color = if (isFriendly) {
+                    MaterialTheme.colorScheme.secondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.primaryContainer
+                },
+                modifier = Modifier.testTag(if (isFriendly) "race_badge_friendly" else "race_badge_ranked")
+            ) {
                 Text(
-                    text = stringResource(difficulty.labelRes),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = difficulty.accentColor()
+                    text = stringResource(
+                        if (isFriendly) R.string.race_mode_friendly else R.string.race_mode_ranked
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isFriendly) {
+                        MaterialTheme.colorScheme.onSecondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    },
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
                 )
             }
         }
@@ -407,6 +456,7 @@ private fun RaceTopBar(
 
 @Composable
 private fun HeadToHeadProgressCard(
+    isFriendly: Boolean,
     myRating: Int,
     mySolved: Int,
     myMistakes: Int,
@@ -430,7 +480,7 @@ private fun HeadToHeadProgressCard(
         ) {
             PlayerProgressRow(
                 label = stringResource(R.string.race_you_label),
-                rating = myRating,
+                rating = if (isFriendly) null else myRating,
                 solved = mySolved,
                 total = totalCells,
                 mistakes = myMistakes,
@@ -438,7 +488,7 @@ private fun HeadToHeadProgressCard(
             )
             PlayerProgressRow(
                 label = opponentName,
-                rating = opponentRating,
+                rating = if (isFriendly) null else opponentRating,
                 solved = opponentSolved,
                 total = totalCells,
                 mistakes = opponentMistakes,
@@ -451,7 +501,7 @@ private fun HeadToHeadProgressCard(
 @Composable
 private fun PlayerProgressRow(
     label: String,
-    rating: Int,
+    rating: Int?,
     solved: Int,
     total: Int,
     mistakes: Int,
@@ -488,12 +538,14 @@ private fun PlayerProgressRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = "($rating)",
-                    fontFamily = JetBrainsMonoFamily,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (rating != null) {
+                    Text(
+                        text = "($rating)",
+                        fontFamily = JetBrainsMonoFamily,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
 
             Row(
@@ -679,6 +731,7 @@ private fun OnlineMatchResultDialog(
     onBackToHub: () -> Unit
 ) {
     val didWin = match.winnerId == currentUserId
+    val isFriendly = match.isFriendlyMatch()
     val difficulty = match.difficultyEnum()
     val difficultyLabel = stringResource(difficulty.labelRes)
     val opponentName = match.opponentName(currentUserId)
@@ -716,6 +769,22 @@ private fun OnlineMatchResultDialog(
                 modifier = Modifier.padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                if (isFriendly) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.secondaryContainer
+                    ) {
+                        Text(
+                            text = stringResource(R.string.friends_unranked_badge),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
+
                 if (didWin) {
                     Image(
                         painter = painterResource(id = R.drawable.img_victory_seal_1796043770932),
@@ -756,8 +825,25 @@ private fun OnlineMatchResultDialog(
 
                 Spacer(modifier = Modifier.height(18.dp))
 
-                // Elo Rating Change Card
-                if (eloUpdate != null) {
+                // Friendly notice OR Ranked Elo Rating Change Card
+                if (isFriendly) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("friendly_match_unranked_notice"),
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.race_friendly_result_notice),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                } else if (eloUpdate != null) {
                     val deltaSign = if (eloUpdate.delta >= 0) "+" else ""
                     val deltaColor = if (eloUpdate.delta >= 0) {
                         difficulty.accentColor()
@@ -840,26 +926,39 @@ private fun OnlineMatchResultDialog(
 
                 Spacer(modifier = Modifier.height(20.dp))
 
-                Button(
-                    onClick = onPlayAgain,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .testTag("race_play_again_button")
-                ) {
-                    Text(stringResource(R.string.race_play_again))
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-                OutlinedButton(
-                    onClick = onBackToHub,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("race_back_to_hub_button")
-                ) {
-                    Text(stringResource(R.string.race_back_to_hub))
+                if (isFriendly) {
+                    Button(
+                        onClick = onBackToHub,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("race_back_to_friends_button")
+                    ) {
+                        Text(stringResource(R.string.race_back_to_friends))
+                    }
+                } else {
+                    Button(
+                        onClick = onPlayAgain,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("race_play_again_button")
+                    ) {
+                        Text(stringResource(R.string.race_play_again))
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = onBackToHub,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("race_back_to_hub_button")
+                    ) {
+                        Text(stringResource(R.string.race_back_to_hub))
+                    }
                 }
             }
         }

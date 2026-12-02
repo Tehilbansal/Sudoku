@@ -2,16 +2,24 @@
   "entities": {
     "PlayerProfile": {
       "title": "PlayerProfile",
-      "description": "Public competitive Sudoku profile holding separate Elo ratings and win-loss records for Easy, Medium, and Hard levels. Contains no PII.",
+      "description": "Owner-only player profile storing private Account Name, public Display Name, normalized unique Username, and separate ranked Elo ratings and win-loss records for Easy, Medium, and Hard.",
       "type": "object",
       "properties": {
         "userId": {
           "type": "string",
           "description": "Authenticated Firebase UID of the player."
         },
+        "accountName": {
+          "type": "string",
+          "description": "Private account name visible only to the signed-in owner. Never copied to public collections."
+        },
         "displayName": {
           "type": "string",
-          "description": "Public display name shown in matches and leaderboards."
+          "description": "Public display name shown in matches, invites, search results, and leaderboards."
+        },
+        "username": {
+          "type": "string",
+          "description": "Normalized lowercase unique handle (3-20 chars, a-z, 0-9, underscore) or empty string if unclaimed."
         },
         "easyRating": {
           "type": "integer",
@@ -19,11 +27,11 @@
         },
         "easyWins": {
           "type": "integer",
-          "description": "Total online wins on Easy difficulty."
+          "description": "Total ranked online wins on Easy difficulty."
         },
         "easyLosses": {
           "type": "integer",
-          "description": "Total online losses on Easy difficulty."
+          "description": "Total ranked online losses on Easy difficulty."
         },
         "mediumRating": {
           "type": "integer",
@@ -31,11 +39,11 @@
         },
         "mediumWins": {
           "type": "integer",
-          "description": "Total online wins on Medium difficulty."
+          "description": "Total ranked online wins on Medium difficulty."
         },
         "mediumLosses": {
           "type": "integer",
-          "description": "Total online losses on Medium difficulty."
+          "description": "Total ranked online losses on Medium difficulty."
         },
         "hardRating": {
           "type": "integer",
@@ -43,15 +51,15 @@
         },
         "hardWins": {
           "type": "integer",
-          "description": "Total online wins on Hard difficulty."
+          "description": "Total ranked online wins on Hard difficulty."
         },
         "hardLosses": {
           "type": "integer",
-          "description": "Total online losses on Hard difficulty."
+          "description": "Total ranked online losses on Hard difficulty."
         },
         "lastAppliedMatchId": {
           "type": "string",
-          "description": "Most recently applied completed match ID to prevent double Elo updates."
+          "description": "Most recently applied completed ranked match ID to prevent double Elo updates."
         },
         "createdAt": {
           "type": "string",
@@ -66,7 +74,9 @@
       },
       "required": [
         "userId",
+        "accountName",
         "displayName",
+        "username",
         "easyRating",
         "easyWins",
         "easyLosses",
@@ -81,9 +91,119 @@
         "updatedAt"
       ]
     },
+    "UsernameClaim": {
+      "title": "UsernameClaim",
+      "description": "Atomic unique username registry keyed by normalized lowercase username. Supports exact lookup only (no list) and contains only public identity fields (no email, no private accountName).",
+      "type": "object",
+      "properties": {
+        "username": {
+          "type": "string",
+          "description": "Normalized lowercase username matching the document ID."
+        },
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase UID."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Public display name shown when a friend looks up this username."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "username",
+        "userId",
+        "displayName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FriendInvite": {
+      "title": "FriendInvite",
+      "description": "Private 1v1 friendly game invite keyed deterministically by sorted player UID pair (uidA__uidB) to prevent duplicate concurrent pending invites.",
+      "type": "object",
+      "properties": {
+        "senderId": {
+          "type": "string",
+          "description": "Firebase UID of the player who sent the invite."
+        },
+        "senderDisplayName": {
+          "type": "string",
+          "description": "Public display name of the sender."
+        },
+        "senderUsername": {
+          "type": "string",
+          "description": "Public username of the sender (may be empty if sender has not claimed one)."
+        },
+        "recipientId": {
+          "type": "string",
+          "description": "Firebase UID of the invited recipient (must differ from senderId)."
+        },
+        "recipientDisplayName": {
+          "type": "string",
+          "description": "Public display name of the recipient."
+        },
+        "recipientUsername": {
+          "type": "string",
+          "description": "Exact normalized username of the recipient."
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["easy", "medium", "hard"],
+          "description": "Requested puzzle toughness level."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "declined", "cancelled", "expired"],
+          "description": "Invite lifecycle state."
+        },
+        "matchId": {
+          "type": "string",
+          "description": "Created friendly match ID when accepted, or empty string otherwise."
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Expiration timestamp after which a pending invite cannot be accepted."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "senderId",
+        "senderDisplayName",
+        "senderUsername",
+        "recipientId",
+        "recipientDisplayName",
+        "recipientUsername",
+        "difficulty",
+        "status",
+        "matchId",
+        "expiresAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "LeaderboardEntry": {
       "title": "LeaderboardEntry",
-      "description": "Per-difficulty ranked leaderboard entry storing a player's independent rating and win-loss record for one toughness tier.",
+      "description": "Per-difficulty ranked leaderboard entry storing a player's independent rating and win-loss record for one toughness tier. Never affected by friendly matches.",
       "type": "object",
       "properties": {
         "userId": {
@@ -93,6 +213,10 @@
         "displayName": {
           "type": "string",
           "description": "Public display name shown on the leaderboard."
+        },
+        "username": {
+          "type": "string",
+          "description": "Optional public username handle."
         },
         "difficulty": {
           "type": "string",
@@ -105,15 +229,15 @@
         },
         "wins": {
           "type": "integer",
-          "description": "Total online wins at this difficulty level."
+          "description": "Total ranked online wins at this difficulty level."
         },
         "losses": {
           "type": "integer",
-          "description": "Total online losses at this difficulty level."
+          "description": "Total ranked online losses at this difficulty level."
         },
         "lastAppliedMatchId": {
           "type": "string",
-          "description": "Most recently applied completed match ID for idempotency."
+          "description": "Most recently applied completed ranked match ID for idempotency."
         },
         "createdAt": {
           "type": "string",
@@ -140,7 +264,7 @@
     },
     "QueueEntry": {
       "title": "QueueEntry",
-      "description": "Active matchmaking queue entry partitioned by difficulty level for rating-based opponent discovery.",
+      "description": "Active ranked matchmaking queue entry partitioned by difficulty level for rating-based opponent discovery.",
       "type": "object",
       "properties": {
         "userId": {
@@ -193,9 +317,18 @@
     },
     "OnlineMatch": {
       "title": "OnlineMatch",
-      "description": "Real-time 1v1 ranked Sudoku race sharing one unique-solution puzzle between two matched players.",
+      "description": "Real-time 1v1 Sudoku race (ranked or friendly) sharing one unique-solution puzzle between two participants.",
       "type": "object",
       "properties": {
+        "matchType": {
+          "type": "string",
+          "enum": ["ranked", "friendly"],
+          "description": "Whether this match is ranked (affects Elo/leaderboards) or friendly (unranked)."
+        },
+        "inviteId": {
+          "type": "string",
+          "description": "Source friendInvites document ID for friendly matches, or empty string for ranked matches."
+        },
         "difficulty": {
           "type": "string",
           "enum": ["easy", "medium", "hard"],
@@ -211,11 +344,11 @@
         },
         "player1Name": {
           "type": "string",
-          "description": "Display name of Player 1."
+          "description": "Public display name of Player 1."
         },
         "player2Name": {
           "type": "string",
-          "description": "Display name of Player 2."
+          "description": "Public display name of Player 2."
         },
         "player1Rating": {
           "type": "integer",
@@ -283,6 +416,8 @@
         }
       },
       "required": [
+        "matchType",
+        "inviteId",
         "difficulty",
         "player1Id",
         "player2Id",
@@ -309,19 +444,27 @@
   "firestore": {
     "/playerProfiles/{userId}": {
       "schema": { "$ref": "#/entities/PlayerProfile" },
-      "description": "Per-user public competitive profile storing separate ratings and W-L records for Easy, Medium, and Hard."
+      "description": "Owner-only player profile storing private Account Name, public Display Name, unique Username, and separate Elo ratings for Easy, Medium, and Hard."
+    },
+    "/usernames/{username}": {
+      "schema": { "$ref": "#/entities/UsernameClaim" },
+      "description": "Atomic unique username registry supporting exact lookup only (no list, zero PII)."
+    },
+    "/friendInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/FriendInvite" },
+      "description": "Private 1v1 friendly game invites keyed deterministically by sorted UID pair to block duplicate pending invites."
     },
     "/leaderboards/{difficulty}/entries/{userId}": {
       "schema": { "$ref": "#/entities/LeaderboardEntry" },
-      "description": "Per-difficulty top player leaderboard entries ordered descending by rating."
+      "description": "Per-difficulty top ranked player leaderboard entries ordered descending by rating."
     },
     "/queues/{difficulty}/players/{userId}": {
       "schema": { "$ref": "#/entities/QueueEntry" },
-      "description": "Active rating-based matchmaking lobby partitioned by difficulty."
+      "description": "Active rating-based ranked matchmaking lobby partitioned by difficulty."
     },
     "/matches/{matchId}": {
       "schema": { "$ref": "#/entities/OnlineMatch" },
-      "description": "Real-time 1v1 Sudoku race documents shared strictly between two matched participants."
+      "description": "Real-time 1v1 ranked and friendly Sudoku race documents shared strictly between two matched participants."
     }
   }
 }

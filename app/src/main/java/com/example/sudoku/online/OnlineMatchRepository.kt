@@ -49,8 +49,8 @@ class OnlineMatchRepository(
         }
     }
 
-    suspend fun ensurePlayerInitialized(rawDisplayName: String?): Result<PlayerProfile> {
-        val displayName = sanitizeDisplayName(rawDisplayName)
+    suspend fun ensurePlayerInitialized(rawAccountName: String?): Result<PlayerProfile> {
+        val defaultName = sanitizeDisplayName(rawAccountName)
         var currentPath = "playerProfiles"
         return try {
             val uid = requireUserId()
@@ -61,7 +61,9 @@ class OnlineMatchRepository(
             val profile = if (!profileSnap.exists()) {
                 val payload = mapOf(
                     "userId" to uid,
-                    "displayName" to displayName,
+                    "accountName" to defaultName,
+                    "displayName" to defaultName,
+                    "username" to "",
                     "easyRating" to EloRatingCalculator.INITIAL_RATING.toLong(),
                     "easyWins" to 0L,
                     "easyLosses" to 0L,
@@ -76,24 +78,50 @@ class OnlineMatchRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 profileRef.set(payload).await()
-                PlayerProfile(id = uid, userId = uid, displayName = displayName)
+                PlayerProfile(
+                    id = uid,
+                    userId = uid,
+                    accountName = defaultName,
+                    displayName = defaultName,
+                    username = ""
+                )
             } else {
                 val existing = profileSnap.toObject(
                     PlayerProfile::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                ) ?: PlayerProfile(id = uid, userId = uid, displayName = displayName)
-                if (existing.displayName != displayName) {
+                ) ?: PlayerProfile(
+                    id = uid,
+                    userId = uid,
+                    accountName = defaultName,
+                    displayName = defaultName,
+                    username = ""
+                )
+                val resolvedDisplayName = sanitizeDisplayName(existing.displayName.ifBlank { defaultName })
+                val resolvedAccountName = existing.accountName.trim().ifBlank { resolvedDisplayName }.take(80)
+                val hasAccountNameField = profileSnap.contains("accountName") &&
+                    !profileSnap.getString("accountName").isNullOrBlank()
+                val hasUsernameField = profileSnap.contains("username")
+
+                // Preserve user-customized displayName/accountName/username; only backfill missing schema fields.
+                if (!hasAccountNameField || !hasUsernameField) {
                     profileRef.update(
                         mapOf(
-                            "displayName" to displayName,
+                            "accountName" to resolvedAccountName,
+                            "displayName" to resolvedDisplayName,
+                            "username" to existing.username,
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     ).await()
                 }
-                existing.copy(displayName = displayName)
+                existing.copy(
+                    accountName = resolvedAccountName,
+                    displayName = resolvedDisplayName
+                )
             }
 
-            // Ensure separate per-difficulty leaderboard entries exist for Easy, Medium, and Hard.
+            // Ensure separate per-difficulty ranked leaderboard entries exist for Easy, Medium, and Hard.
+            val publicDisplayName = sanitizeDisplayName(profile.displayName)
+            val publicUsername = profile.username
             for (difficulty in Difficulty.entries) {
                 val lbRef = db.collection("leaderboards")
                     .document(difficulty.id)
@@ -104,7 +132,8 @@ class OnlineMatchRepository(
                 if (!lbSnap.exists()) {
                     val lbPayload = mapOf(
                         "userId" to uid,
-                        "displayName" to displayName,
+                        "displayName" to publicDisplayName,
+                        "username" to publicUsername,
                         "difficulty" to difficulty.id,
                         "rating" to EloRatingCalculator.INITIAL_RATING.toLong(),
                         "wins" to 0L,
@@ -116,10 +145,12 @@ class OnlineMatchRepository(
                     lbRef.set(lbPayload).await()
                 } else {
                     val existingName = lbSnap.getString("displayName")
-                    if (existingName != displayName) {
+                    val existingHandle = lbSnap.getString("username").orEmpty()
+                    if (existingName != publicDisplayName || existingHandle != publicUsername) {
                         lbRef.update(
                             mapOf(
-                                "displayName" to displayName,
+                                "displayName" to publicDisplayName,
+                                "username" to publicUsername,
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
                         ).await()
@@ -372,6 +403,8 @@ class OnlineMatchRepository(
                 )
 
                 val matchPayload = mapOf(
+                    "matchType" to OnlineMatch.MATCH_TYPE_RANKED,
+                    "inviteId" to "",
                     "difficulty" to difficulty.id,
                     "player1Id" to opponent.userId,
                     "player2Id" to uid,
@@ -535,6 +568,11 @@ class OnlineMatchRepository(
         match: OnlineMatch,
         rawDisplayName: String?
     ): Result<EloUpdate> {
+        if (match.isFriendlyMatch()) {
+            return Result.failure(
+                IllegalStateException("Friendly matches are unranked and never modify Elo ratings.")
+            )
+        }
         val displayName = sanitizeDisplayName(rawDisplayName)
         var currentPath = "playerProfiles"
         return try {

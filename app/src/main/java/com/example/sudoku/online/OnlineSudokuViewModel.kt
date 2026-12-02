@@ -165,6 +165,7 @@ class OnlineSudokuViewModel(
         eloAppliedMatchId = null
 
         val currentProfile = (profileState.value as? UiState.Success)?.data
+        val activeDisplayName = currentProfile?.displayName?.takeIf { it.isNotBlank() } ?: displayName
         val levelRating = currentProfile?.ratingFor(difficulty) ?: EloRatingCalculator.INITIAL_RATING
 
         _flowState.update {
@@ -192,7 +193,7 @@ class OnlineSudokuViewModel(
         viewModelScope.launch {
             val enterResult = repository.enterMatchmakingQueue(
                 difficulty = difficulty,
-                rawDisplayName = displayName,
+                rawDisplayName = activeDisplayName,
                 rating = levelRating
             )
             if (enterResult.isFailure) {
@@ -250,7 +251,7 @@ class OnlineSudokuViewModel(
                     val currentWindow = _flowState.value.matchmakingWindow
                     val claimResult = repository.tryFindAndClaimMatch(
                         difficulty = difficulty,
-                        rawDisplayName = displayName,
+                        rawDisplayName = activeDisplayName,
                         myRating = levelRating,
                         maxRatingDiff = currentWindow
                     )
@@ -276,7 +277,12 @@ class OnlineSudokuViewModel(
         }
     }
 
-    private fun enterLiveMatch(matchId: String, difficulty: Difficulty) {
+    fun joinFriendlyMatch(matchId: String) {
+        if (matchId.isBlank()) return
+        enterLiveMatch(matchId = matchId, queueDifficultyToLeave = null)
+    }
+
+    private fun enterLiveMatch(matchId: String, queueDifficultyToLeave: Difficulty?) {
         stopMatchmakingJobs()
         stopRaceJobs()
         undoStack.clear()
@@ -301,9 +307,11 @@ class OnlineSudokuViewModel(
             )
         }
 
-        // Remove our matched queue entry cleanly in the background so queue stays tidy.
-        viewModelScope.launch {
-            repository.leaveMatchmakingQueue(difficulty)
+        // Remove our matched ranked queue entry cleanly in the background so queue stays tidy.
+        if (queueDifficultyToLeave != null) {
+            viewModelScope.launch {
+                repository.leaveMatchmakingQueue(queueDifficultyToLeave)
+            }
         }
 
         raceClockJob = viewModelScope.launch {
@@ -356,11 +364,16 @@ class OnlineSudokuViewModel(
     }
 
     private fun applyRatingOnce(match: OnlineMatch) {
+        // Friendly matches are strictly unranked and never modify Elo ratings or leaderboards.
+        if (match.isFriendlyMatch()) return
         if (eloAppliedMatchId == match.id) return
         eloAppliedMatchId = match.id
 
+        val currentProfile = (profileState.value as? UiState.Success)?.data
+        val activeDisplayName = currentProfile?.displayName?.takeIf { it.isNotBlank() } ?: displayName
+
         viewModelScope.launch {
-            val result = repository.applyMatchRatingResult(match, displayName)
+            val result = repository.applyMatchRatingResult(match, activeDisplayName)
             result.onSuccess { update ->
                 _flowState.update { it.copy(appliedEloUpdate = update) }
             }.onFailure {

@@ -28,8 +28,40 @@ service cloud.firestore {
       return diff is string && diff in ['easy', 'medium', 'hard'];
     }
 
+    function isValidMatchType(matchType) {
+      return matchType is string && matchType in ['ranked', 'friendly'];
+    }
+
     function isValidDisplayName(name) {
       return name is string && name.size() >= 1 && name.size() <= 50;
+    }
+
+    function isValidAccountName(name) {
+      return name is string && name.size() >= 1 && name.size() <= 80;
+    }
+
+    function isReservedUsername(name) {
+      return name in [
+        'admin', 'administrator', 'support', 'system', 'official',
+        'moderator', 'staff', 'root', 'zen', 'zensudoku', 'sudoku',
+        'null', 'undefined', 'anonymous', 'guest'
+      ];
+    }
+
+    function isValidUsername(name) {
+      return name is string &&
+        name.size() >= 3 &&
+        name.size() <= 20 &&
+        name.matches('^[a-z0-9][a-z0-9_]{2,19}$') &&
+        !isReservedUsername(name);
+    }
+
+    function isValidOptionalUsername(name) {
+      return name is string && (name == '' || isValidUsername(name));
+    }
+
+    function expectedPairId(uidA, uidB) {
+      return uidA < uidB ? uidA + '__' + uidB : uidB + '__' + uidA;
     }
 
     function isValidRating(rating) {
@@ -44,32 +76,110 @@ service cloud.firestore {
       return ts is timestamp && ts <= request.time;
     }
 
-    function isCompletedMatchParticipant(matchId, diff) {
+    function isCompletedRankedMatchParticipant(matchId, diff) {
+      let m = get(/databases/$(database)/documents/matches/$(matchId)).data;
       return isValidId(matchId) &&
         exists(/databases/$(database)/documents/matches/$(matchId)) &&
-        get(/databases/$(database)/documents/matches/$(matchId)).data.status == 'completed' &&
-        get(/databases/$(database)/documents/matches/$(matchId)).data.difficulty == diff &&
-        (
-          get(/databases/$(database)/documents/matches/$(matchId)).data.player1Id == request.auth.uid ||
-          get(/databases/$(database)/documents/matches/$(matchId)).data.player2Id == request.auth.uid
-        );
+        m.status == 'completed' &&
+        (!('matchType' in m) || m.matchType == 'ranked') &&
+        m.difficulty == diff &&
+        (m.player1Id == request.auth.uid || m.player2Id == request.auth.uid);
     }
 
-    function isCompletedMatchParticipantAnyDiff(matchId) {
+    function isCompletedRankedMatchParticipantAnyDiff(matchId) {
+      let m = get(/databases/$(database)/documents/matches/$(matchId)).data;
       return isValidId(matchId) &&
         exists(/databases/$(database)/documents/matches/$(matchId)) &&
-        get(/databases/$(database)/documents/matches/$(matchId)).data.status == 'completed' &&
-        (
-          get(/databases/$(database)/documents/matches/$(matchId)).data.player1Id == request.auth.uid ||
-          get(/databases/$(database)/documents/matches/$(matchId)).data.player2Id == request.auth.uid
-        );
+        m.status == 'completed' &&
+        (!('matchType' in m) || m.matchType == 'ranked') &&
+        (m.player1Id == request.auth.uid || m.player2Id == request.auth.uid);
+    }
+
+    function isValidAcceptedFriendlyMatch(matchId, inviteId) {
+      let m = getAfter(/databases/$(database)/documents/matches/$(matchId)).data;
+      return isValidId(matchId) &&
+        existsAfter(/databases/$(database)/documents/matches/$(matchId)) &&
+        m.status == 'active' &&
+        m.matchType == 'friendly' &&
+        m.inviteId == inviteId &&
+        m.difficulty == existing().difficulty &&
+        m.player1Id == existing().senderId &&
+        m.player2Id == existing().recipientId;
+    }
+
+    function isValidQueueMatchClaim(matchId, difficulty, userId) {
+      let m = getAfter(/databases/$(database)/documents/matches/$(matchId)).data;
+      return isValidId(matchId) &&
+        existsAfter(/databases/$(database)/documents/matches/$(matchId)) &&
+        m.status == 'active' &&
+        m.matchType == 'ranked' &&
+        m.difficulty == difficulty &&
+        (m.player1Id == request.auth.uid || m.player2Id == request.auth.uid) &&
+        (m.player1Id == userId || m.player2Id == userId);
+    }
+
+    function isRankedMatchProvenanceValid(matchId) {
+      let q1 = getAfter(/databases/$(database)/documents/queues/$(incoming().difficulty)/players/$(incoming().player1Id)).data;
+      let q2 = getAfter(/databases/$(database)/documents/queues/$(incoming().difficulty)/players/$(incoming().player2Id)).data;
+      return incoming().inviteId == '' &&
+        q1.status == 'matched' && q1.matchId == matchId &&
+        q2.status == 'matched' && q2.matchId == matchId;
+    }
+
+    function isFriendlyMatchProvenanceValid(matchId) {
+      let invBefore = get(/databases/$(database)/documents/friendInvites/$(incoming().inviteId)).data;
+      let invAfter = getAfter(/databases/$(database)/documents/friendInvites/$(incoming().inviteId)).data;
+      return isValidId(incoming().inviteId) &&
+        incoming().inviteId == expectedPairId(incoming().player1Id, incoming().player2Id) &&
+        invBefore.status == 'pending' &&
+        invBefore.expiresAt > request.time &&
+        invBefore.senderId == incoming().player1Id &&
+        invBefore.recipientId == incoming().player2Id &&
+        invBefore.recipientId == request.auth.uid &&
+        invBefore.difficulty == incoming().difficulty &&
+        invAfter.status == 'accepted' &&
+        invAfter.matchId == matchId;
+    }
+
+    function isPreviousInviteMatchFinished() {
+      return !isValidId(existing().matchId) ||
+        !exists(/databases/$(database)/documents/matches/$(existing().matchId)) ||
+        get(/databases/$(database)/documents/matches/$(existing().matchId)).data.status == 'completed';
+    }
+
+    function isRecipientUsernameOwned(username, recipientId) {
+      let u = get(/databases/$(database)/documents/usernames/$(username)).data;
+      return exists(/databases/$(database)/documents/usernames/$(username)) &&
+        u.userId == recipientId;
+    }
+
+    function isUsernameOwnedAfter(username, displayName) {
+      let u = getAfter(/databases/$(database)/documents/usernames/$(username)).data;
+      return existsAfter(/databases/$(database)/documents/usernames/$(username)) &&
+        u.userId == request.auth.uid &&
+        u.displayName == displayName;
+    }
+
+    function isProfilePointingToUsernameAfter(username, displayName) {
+      let p = getAfter(/databases/$(database)/documents/playerProfiles/$(request.auth.uid)).data;
+      return existsAfter(/databases/$(database)/documents/playerProfiles/$(request.auth.uid)) &&
+        p.username == username &&
+        p.displayName == displayName;
+    }
+
+    function isProfileNotPointingToUsernameAfter(username) {
+      let p = getAfter(/databases/$(database)/documents/playerProfiles/$(request.auth.uid)).data;
+      return existsAfter(/databases/$(database)/documents/playerProfiles/$(request.auth.uid)) &&
+        p.username != username;
     }
 
     // --- ENTITY VALIDATION BLUEPRINTS ---
 
     function isValidPlayerProfile(data) {
-      return data.userId is string && isValidId(data.userId) &&
+      return isValidId(data.userId) &&
+        isValidAccountName(data.accountName) &&
         isValidDisplayName(data.displayName) &&
+        isValidOptionalUsername(data.username) &&
         isValidRating(data.easyRating) &&
         isValidCounter(data.easyWins) &&
         isValidCounter(data.easyLosses) &&
@@ -84,9 +194,35 @@ service cloud.firestore {
         isValidTimestamp(data.updatedAt);
     }
 
-    function isValidLeaderboardEntry(data) {
-      return data.userId is string && isValidId(data.userId) &&
+    function isValidUsernameClaim(data, docId) {
+      return isValidUsername(docId) &&
+        data.username == docId &&
+        isValidId(data.userId) &&
         isValidDisplayName(data.displayName) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFriendInvite(data) {
+      return isValidId(data.senderId) &&
+        isValidId(data.recipientId) &&
+        data.senderId != data.recipientId &&
+        isValidDisplayName(data.senderDisplayName) &&
+        isValidOptionalUsername(data.senderUsername) &&
+        isValidDisplayName(data.recipientDisplayName) &&
+        isValidUsername(data.recipientUsername) &&
+        isValidDifficulty(data.difficulty) &&
+        data.status in ['pending', 'accepted', 'declined', 'cancelled', 'expired'] &&
+        data.matchId is string && data.matchId.size() <= 128 &&
+        data.expiresAt is timestamp &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidLeaderboardEntry(data) {
+      return isValidId(data.userId) &&
+        isValidDisplayName(data.displayName) &&
+        (!('username' in data) || isValidOptionalUsername(data.username)) &&
         isValidDifficulty(data.difficulty) &&
         isValidRating(data.rating) &&
         isValidCounter(data.wins) &&
@@ -97,20 +233,22 @@ service cloud.firestore {
     }
 
     function isValidQueueEntry(data) {
-      return data.userId is string && isValidId(data.userId) &&
+      return isValidId(data.userId) &&
         isValidDisplayName(data.displayName) &&
         isValidDifficulty(data.difficulty) &&
         isValidRating(data.rating) &&
-        data.status is string && data.status in ['waiting', 'matched'] &&
+        data.status in ['waiting', 'matched'] &&
         data.matchId is string && data.matchId.size() <= 128 &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
 
     function isValidOnlineMatch(data) {
-      return isValidDifficulty(data.difficulty) &&
-        data.player1Id is string && isValidId(data.player1Id) &&
-        data.player2Id is string && isValidId(data.player2Id) &&
+      return isValidMatchType(data.matchType) &&
+        data.inviteId is string && data.inviteId.size() <= 128 &&
+        isValidDifficulty(data.difficulty) &&
+        isValidId(data.player1Id) &&
+        isValidId(data.player2Id) &&
         data.player1Id != data.player2Id &&
         isValidDisplayName(data.player1Name) &&
         isValidDisplayName(data.player2Name) &&
@@ -119,20 +257,22 @@ service cloud.firestore {
         data.puzzleDigits is string && data.puzzleDigits.size() == 81 && data.puzzleDigits.matches('^[0-9]{81}$') &&
         data.solutionDigits is string && data.solutionDigits.size() == 81 && data.solutionDigits.matches('^[1-9]{81}$') &&
         data.editableCount is int && data.editableCount >= 1 && data.editableCount <= 81 &&
-        data.status is string && data.status in ['active', 'completed'] &&
+        data.status in ['active', 'completed'] &&
         data.player1Solved is int && data.player1Solved >= 0 && data.player1Solved <= data.editableCount &&
         data.player2Solved is int && data.player2Solved >= 0 && data.player2Solved <= data.editableCount &&
         data.player1Mistakes is int && data.player1Mistakes >= 0 && data.player1Mistakes <= 3 &&
         data.player2Mistakes is int && data.player2Mistakes >= 0 && data.player2Mistakes <= 3 &&
         data.winnerId is string && data.winnerId.size() <= 128 &&
-        data.finishReason is string && data.finishReason in ['', 'solved', 'mistakes', 'forfeit'] &&
+        data.finishReason in ['', 'solved', 'mistakes', 'forfeit'] &&
         data.winnerTimeSeconds is int && data.winnerTimeSeconds >= 0 && data.winnerTimeSeconds <= 86400 &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
 
     function isMatchImmutablePreserved() {
-      return incoming().difficulty == existing().difficulty &&
+      return incoming().matchType == existing().matchType &&
+        incoming().inviteId == existing().inviteId &&
+        incoming().difficulty == existing().difficulty &&
         incoming().player1Id == existing().player1Id &&
         incoming().player2Id == existing().player2Id &&
         incoming().player1Name == existing().player1Name &&
@@ -165,7 +305,7 @@ service cloud.firestore {
         ) == 1;
     }
 
-    // --- 1. PLAYER PROFILES ---
+    // --- 1. PLAYER PROFILES (STRICTLY PRIVATE TO OWNER) ---
     match /playerProfiles/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
       allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
@@ -175,20 +315,21 @@ service cloud.firestore {
         request.auth.uid == userId &&
         incoming().userId == request.auth.uid &&
         incoming().keys().hasAll([
-          'userId', 'displayName',
+          'userId', 'accountName', 'displayName', 'username',
           'easyRating', 'easyWins', 'easyLosses',
           'mediumRating', 'mediumWins', 'mediumLosses',
           'hardRating', 'hardWins', 'hardLosses',
           'lastAppliedMatchId', 'createdAt', 'updatedAt'
         ]) &&
         incoming().keys().hasOnly([
-          'userId', 'displayName',
+          'userId', 'accountName', 'displayName', 'username',
           'easyRating', 'easyWins', 'easyLosses',
           'mediumRating', 'mediumWins', 'mediumLosses',
           'hardRating', 'hardWins', 'hardLosses',
           'lastAppliedMatchId', 'createdAt', 'updatedAt'
         ]) &&
         isValidPlayerProfile(incoming()) &&
+        incoming().username == '' &&
         incoming().easyRating == 1200 &&
         incoming().mediumRating == 1200 &&
         incoming().hardRating == 1200 &&
@@ -198,15 +339,24 @@ service cloud.firestore {
         incoming().lastAppliedMatchId == '';
 
       allow update: if isSignedIn() &&
-        isValidId(userId) &&
-        isValidPlayerProfile(incoming()) &&
         request.auth.uid == userId &&
+        isValidId(userId) &&
         incoming().userId == existing().userId &&
-        incoming().createdAt == existing().createdAt && (
-          // Action 1: Sync display name only
-          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']) ||
-          // Action 2: Apply single completed match Elo update
+        incoming().createdAt == existing().createdAt &&
+        isValidPlayerProfile(incoming()) && (
+          // Action 1: Edit profile fields (accountName, displayName, and atomic username claim/release)
           (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'accountName', 'displayName', 'username', 'updatedAt'
+            ]) && (
+              incoming().username == '' ||
+              isUsernameOwnedAfter(incoming().username, incoming().displayName)
+            )
+          ) ||
+          // Action 2: Apply single completed RANKED match Elo update (friendly matches rejected)
+          (
+            incoming().lastAppliedMatchId.size() > 0 &&
+            incoming().lastAppliedMatchId != existing().lastAppliedMatchId &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'displayName',
               'easyRating', 'easyWins', 'easyLosses',
@@ -214,17 +364,139 @@ service cloud.firestore {
               'hardRating', 'hardWins', 'hardLosses',
               'lastAppliedMatchId', 'updatedAt'
             ]) &&
-            incoming().lastAppliedMatchId.size() > 0 &&
-            incoming().lastAppliedMatchId != existing().lastAppliedMatchId &&
             isValidProfileRatingDelta() &&
-            isCompletedMatchParticipantAnyDiff(incoming().lastAppliedMatchId)
+            isCompletedRankedMatchParticipantAnyDiff(incoming().lastAppliedMatchId)
           )
         );
 
       allow delete: if false;
     }
 
-    // --- 2. PER-LEVEL LEADERBOARDS ---
+    // --- 2. ATOMIC UNIQUE USERNAME REGISTRY (EXACT LOOKUP ONLY, NO PII) ---
+    match /usernames/{username} {
+      allow get: if isSignedIn() && isValidUsername(username);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+        incoming().userId == request.auth.uid &&
+        incoming().keys().hasAll(['username', 'userId', 'displayName', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['username', 'userId', 'displayName', 'createdAt', 'updatedAt']) &&
+        isValidUsernameClaim(incoming(), username) &&
+        isProfilePointingToUsernameAfter(username, incoming().displayName);
+
+      allow update: if isSignedIn() &&
+        existing().userId == request.auth.uid &&
+        incoming().userId == existing().userId &&
+        incoming().username == existing().username &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']) &&
+        isValidUsernameClaim(incoming(), username) &&
+        isProfilePointingToUsernameAfter(username, incoming().displayName);
+
+      allow delete: if isSignedIn() &&
+        isValidUsername(username) &&
+        existing().userId == request.auth.uid &&
+        isProfileNotPointingToUsernameAfter(username);
+    }
+
+    // --- 3. PRIVATE FRIEND INVITES (DETERMINISTIC PAIR ID PREVENTS DUPLICATES) ---
+    match /friendInvites/{inviteId} {
+      allow get: if isSignedIn() &&
+        isValidId(inviteId) &&
+        (resource.data.senderId == request.auth.uid || resource.data.recipientId == request.auth.uid);
+
+      allow list: if isSignedIn() &&
+        (resource.data.senderId == request.auth.uid || resource.data.recipientId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+        isValidId(inviteId) &&
+        incoming().senderId == request.auth.uid &&
+        incoming().senderId != incoming().recipientId &&
+        inviteId == expectedPairId(incoming().senderId, incoming().recipientId) &&
+        incoming().status == 'pending' &&
+        incoming().matchId == '' &&
+        incoming().keys().hasAll([
+          'senderId', 'senderDisplayName', 'senderUsername',
+          'recipientId', 'recipientDisplayName', 'recipientUsername',
+          'difficulty', 'status', 'matchId', 'expiresAt', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'senderId', 'senderDisplayName', 'senderUsername',
+          'recipientId', 'recipientDisplayName', 'recipientUsername',
+          'difficulty', 'status', 'matchId', 'expiresAt', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidFriendInvite(incoming()) &&
+        incoming().expiresAt > request.time &&
+        incoming().expiresAt <= request.time + duration.value(20, 'm') &&
+        isRecipientUsernameOwned(incoming().recipientUsername, incoming().recipientId);
+
+      allow update: if isSignedIn() &&
+        isValidId(inviteId) &&
+        inviteId == expectedPairId(incoming().senderId, incoming().recipientId) &&
+        isValidFriendInvite(incoming()) && (
+          // Action 1: Sender cancels pending invite
+          (
+            incoming().status == 'cancelled' &&
+            request.auth.uid == existing().senderId &&
+            existing().status == 'pending' &&
+            incoming().matchId == '' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) ||
+          // Action 2: Recipient declines pending invite
+          (
+            incoming().status == 'declined' &&
+            request.auth.uid == existing().recipientId &&
+            existing().status == 'pending' &&
+            incoming().matchId == '' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) ||
+          // Action 3: Either participant marks a stale pending invite as expired
+          (
+            incoming().status == 'expired' &&
+            (request.auth.uid == existing().senderId || request.auth.uid == existing().recipientId) &&
+            existing().status == 'pending' &&
+            existing().expiresAt <= request.time &&
+            incoming().matchId == '' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) ||
+          // Action 4: Recipient accepts unexpired pending invite atomically with friendly match creation
+          (
+            incoming().status == 'accepted' &&
+            request.auth.uid == existing().recipientId &&
+            existing().status == 'pending' &&
+            existing().expiresAt > request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'matchId', 'updatedAt']) &&
+            isValidAcceptedFriendlyMatch(incoming().matchId, inviteId)
+          ) ||
+          // Action 5: Re-invite on existing pair ONLY when previous invite is terminal or expired (and not in an active friendly match)
+          (
+            incoming().status == 'pending' &&
+            incoming().senderId == request.auth.uid &&
+            incoming().matchId == '' &&
+            (
+              (incoming().senderId == existing().senderId && incoming().recipientId == existing().recipientId) ||
+              (incoming().senderId == existing().recipientId && incoming().recipientId == existing().senderId)
+            ) &&
+            (
+              existing().status in ['declined', 'cancelled', 'expired'] ||
+              (existing().status == 'pending' && existing().expiresAt <= request.time) ||
+              (existing().status == 'accepted' && isPreviousInviteMatchFinished())
+            ) &&
+            incoming().expiresAt > request.time &&
+            incoming().expiresAt <= request.time + duration.value(20, 'm') &&
+            incoming().keys().hasOnly([
+              'senderId', 'senderDisplayName', 'senderUsername',
+              'recipientId', 'recipientDisplayName', 'recipientUsername',
+              'difficulty', 'status', 'matchId', 'expiresAt', 'createdAt', 'updatedAt'
+            ]) &&
+            isRecipientUsernameOwned(incoming().recipientUsername, incoming().recipientId)
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // --- 4. PER-LEVEL RANKED LEADERBOARDS (NO PII, NO FRIENDLY MATCH UPDATES) ---
     match /leaderboards/{difficulty}/entries/{userId} {
       allow get: if isSignedIn() && isValidDifficulty(difficulty) && isValidId(userId);
       allow list: if isSignedIn() && isValidDifficulty(difficulty) && resource.data.rating >= 100;
@@ -241,7 +513,7 @@ service cloud.firestore {
           'lastAppliedMatchId', 'createdAt', 'updatedAt'
         ]) &&
         incoming().keys().hasOnly([
-          'userId', 'displayName', 'difficulty',
+          'userId', 'displayName', 'username', 'difficulty',
           'rating', 'wins', 'losses',
           'lastAppliedMatchId', 'createdAt', 'updatedAt'
         ]) &&
@@ -252,34 +524,34 @@ service cloud.firestore {
         incoming().lastAppliedMatchId == '';
 
       allow update: if isSignedIn() &&
+        request.auth.uid == userId &&
         isValidDifficulty(difficulty) &&
         isValidId(userId) &&
-        isValidLeaderboardEntry(incoming()) &&
-        request.auth.uid == userId &&
         incoming().userId == existing().userId &&
         incoming().difficulty == existing().difficulty &&
-        incoming().createdAt == existing().createdAt && (
-          // Action 1: Sync display name
-          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']) ||
-          // Action 2: Apply single completed match result for this difficulty
+        incoming().createdAt == existing().createdAt &&
+        isValidLeaderboardEntry(incoming()) && (
+          // Action 1: Sync public displayName / username
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'username', 'updatedAt']) ||
+          // Action 2: Apply single completed RANKED match result for this difficulty
           (
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'displayName', 'rating', 'wins', 'losses', 'lastAppliedMatchId', 'updatedAt'
-            ]) &&
             incoming().lastAppliedMatchId.size() > 0 &&
             incoming().lastAppliedMatchId != existing().lastAppliedMatchId &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'username', 'rating', 'wins', 'losses', 'lastAppliedMatchId', 'updatedAt'
+            ]) &&
             math.abs(incoming().rating - existing().rating) <= 40 &&
             incoming().wins >= existing().wins && incoming().wins <= existing().wins + 1 &&
             incoming().losses >= existing().losses && incoming().losses <= existing().losses + 1 &&
             (incoming().wins - existing().wins) + (incoming().losses - existing().losses) == 1 &&
-            isCompletedMatchParticipant(incoming().lastAppliedMatchId, difficulty)
+            isCompletedRankedMatchParticipant(incoming().lastAppliedMatchId, difficulty)
           )
         );
 
       allow delete: if false;
     }
 
-    // --- 3. PER-LEVEL MATCHMAKING QUEUES ---
+    // --- 5. PER-LEVEL RANKED MATCHMAKING QUEUES ---
     match /queues/{difficulty}/players/{userId} {
       allow get: if isSignedIn() &&
         isValidDifficulty(difficulty) &&
@@ -311,41 +583,30 @@ service cloud.firestore {
       allow update: if isSignedIn() &&
         isValidDifficulty(difficulty) &&
         isValidId(userId) &&
-        isValidQueueEntry(incoming()) &&
         incoming().userId == existing().userId &&
         incoming().difficulty == existing().difficulty &&
-        incoming().createdAt == existing().createdAt && (
+        incoming().createdAt == existing().createdAt &&
+        isValidQueueEntry(incoming()) && (
           // Action 1: Owner heartbeat while waiting
           (
+            incoming().status == 'waiting' &&
             request.auth.uid == userId &&
             existing().status == 'waiting' &&
-            incoming().status == 'waiting' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['updatedAt'])
           ) ||
           // Action 2: Owner re-entering queue
           (
-            request.auth.uid == userId &&
             incoming().status == 'waiting' &&
+            request.auth.uid == userId &&
             incoming().matchId == '' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'rating', 'status', 'matchId', 'updatedAt'])
           ) ||
-          // Action 3: Atomic match pairing claim (verified via existsAfter + getAfter on created match)
+          // Action 3: Atomic ranked match pairing claim
           (
-            existing().status == 'waiting' &&
             incoming().status == 'matched' &&
-            isValidId(incoming().matchId) &&
+            existing().status == 'waiting' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'matchId', 'updatedAt']) &&
-            existsAfter(/databases/$(database)/documents/matches/$(incoming().matchId)) &&
-            getAfter(/databases/$(database)/documents/matches/$(incoming().matchId)).data.status == 'active' &&
-            getAfter(/databases/$(database)/documents/matches/$(incoming().matchId)).data.difficulty == difficulty &&
-            (
-              getAfter(/databases/$(database)/documents/matches/$(incoming().matchId)).data.player1Id == request.auth.uid ||
-              getAfter(/databases/$(database)/documents/matches/$(incoming().matchId)).data.player2Id == request.auth.uid
-            ) &&
-            (
-              getAfter(/databases/$(database)/documents/matches/$(incoming().matchId)).data.player1Id == userId ||
-              getAfter(/databases/$(database)/documents/matches/$(incoming().matchId)).data.player2Id == userId
-            )
+            isValidQueueMatchClaim(incoming().matchId, difficulty, userId)
           )
         );
 
@@ -355,7 +616,7 @@ service cloud.firestore {
         request.auth.uid == userId;
     }
 
-    // --- 4. LIVE 1V1 MATCHES ---
+    // --- 6. LIVE 1V1 MATCHES (RANKED & FRIENDLY, STRICT PROVENANCE & TERMINAL LOCKING) ---
     match /matches/{matchId} {
       allow get: if isSignedIn() &&
         isValidId(matchId) &&
@@ -368,6 +629,7 @@ service cloud.firestore {
         isValidId(matchId) &&
         (incoming().player1Id == request.auth.uid || incoming().player2Id == request.auth.uid) &&
         incoming().keys().hasAll([
+          'matchType', 'inviteId',
           'difficulty',
           'player1Id', 'player2Id',
           'player1Name', 'player2Name',
@@ -380,6 +642,7 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ]) &&
         incoming().keys().hasOnly([
+          'matchType', 'inviteId',
           'difficulty',
           'player1Id', 'player2Id',
           'player1Name', 'player2Name',
@@ -399,34 +662,37 @@ service cloud.firestore {
         incoming().player2Mistakes == 0 &&
         incoming().winnerId == '' &&
         incoming().finishReason == '' &&
-        incoming().winnerTimeSeconds == 0;
+        incoming().winnerTimeSeconds == 0 && (
+          (incoming().matchType == 'ranked' && isRankedMatchProvenanceValid(matchId)) ||
+          (incoming().matchType == 'friendly' && isFriendlyMatchProvenanceValid(matchId))
+        );
 
       // Terminal State Locking: updates strictly permitted ONLY while existing().status == 'active'.
       allow update: if isSignedIn() &&
         isValidId(matchId) &&
-        isValidOnlineMatch(incoming()) &&
         existing().status == 'active' &&
-        isMatchImmutablePreserved() && (
+        isMatchImmutablePreserved() &&
+        isValidOnlineMatch(incoming()) && (
           // Action 1: Player 1 live progress update
           (
-            request.auth.uid == existing().player1Id &&
             incoming().status == 'active' &&
+            request.auth.uid == existing().player1Id &&
             incoming().winnerId == '' &&
             incoming().finishReason == '' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['player1Solved', 'player1Mistakes', 'updatedAt'])
           ) ||
           // Action 2: Player 2 live progress update
           (
-            request.auth.uid == existing().player2Id &&
             incoming().status == 'active' &&
+            request.auth.uid == existing().player2Id &&
             incoming().winnerId == '' &&
             incoming().finishReason == '' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['player2Solved', 'player2Mistakes', 'updatedAt'])
           ) ||
-          // Action 3: Player 1 concludes match (win by solving first, or loss via 3 mistakes / forfeit)
+          // Action 3: Player 1 concludes match
           (
-            request.auth.uid == existing().player1Id &&
             incoming().status == 'completed' &&
+            request.auth.uid == existing().player1Id &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'player1Solved', 'player1Mistakes',
               'status', 'winnerId', 'finishReason', 'winnerTimeSeconds', 'updatedAt'
@@ -445,10 +711,10 @@ service cloud.firestore {
               )
             )
           ) ||
-          // Action 4: Player 2 concludes match (win by solving first, or loss via 3 mistakes / forfeit)
+          // Action 4: Player 2 concludes match
           (
-            request.auth.uid == existing().player2Id &&
             incoming().status == 'completed' &&
+            request.auth.uid == existing().player2Id &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'player2Solved', 'player2Mistakes',
               'status', 'winnerId', 'finishReason', 'winnerTimeSeconds', 'updatedAt'

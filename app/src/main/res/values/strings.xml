@@ -123,4 +123,72 @@
     <string name="race_elo_card_title">%1$s Rating Update</string>
     <string name="race_play_again">Find Another Match</string>
     <string name="race_back_to_hub">Back to Online Hub</string>
+    <string name="race_back_to_friends">Back to Friends</string>
+    <string name="race_mode_friendly">Friendly</string>
+    <string name="race_mode_ranked">Ranked</string>
+    <string name="race_friendly_unranked_label">Unranked</string>
+    <string name="race_friendly_resign_title">Leave Friendly Match?</string>
+    <string name="race_friendly_resign_message">Leaving hands this friendly %1$s match to your opponent. Your Elo ratings and leaderboards will not change.</string>
+    <string name="race_friendly_result_notice">Friendly Match • Unranked — Elo ratings and leaderboards are unchanged.</string>
+
+    <!-- Navigation additions -->
+    <string name="nav_friends">Friends</string>
+    <string name="nav_profile">Profile</string>
+
+    <!-- Common Network / Status -->
+    <string name="status_offline_banner">You are offline. Online profile edits, friend invites, and live matches require an internet connection.</string>
+    <string name="action_save">Save</string>
+    <string name="action_saving">Saving…</string>
+    <string name="action_dismiss">Dismiss</string>
+
+    <!-- Profile Screen -->
+    <string name="profile_title">Profile</string>
+    <string name="profile_subtitle">Manage your private account name and public player identity</string>
+    <string name="profile_edit_section">Identity &amp; Handle</string>
+    <string name="profile_account_name_label">Account Name (Private)</string>
+    <string name="profile_account_name_helper">Private — visible only to you. Never shared in search, leaderboards, invites, or matches.</string>
+    <string name="profile_display_name_label">Public Display Name</string>
+    <string name="profile_display_name_helper">Public — shown to other players on leaderboards, invites, and 1v1 matches.</string>
+    <string name="profile_username_label">Unique Username</string>
+    <string name="profile_username_helper">3–20 lowercase letters, numbers, or underscores. Friends use this exact handle to invite you.</string>
+    <string name="profile_username_normalized_preview">Normalized handle: @%1$s</string>
+    <string name="profile_no_username_badge">No username set yet</string>
+    <string name="profile_privacy_notice">Your email, sign-in credentials, and private Account Name are never exposed to other players.</string>
+    <string name="profile_loading">Loading your profile…</string>
+    <string name="profile_ratings_section">Your Ranked Ratings</string>
+
+    <!-- Play with Friends Screen -->
+    <string name="friends_title">Play with Friends</string>
+    <string name="friends_subtitle">Challenge friends on the exact same board • Unranked</string>
+    <string name="friends_set_username_prompt">Claim your unique @username in Profile so friends can find and invite you.</string>
+    <string name="friends_set_username_cta">Set Username</string>
+    <string name="friends_find_section">Invite by Exact Username</string>
+    <string name="friends_search_label">Friend\'s exact username</string>
+    <string name="friends_search_placeholder">e.g. zen_solver</string>
+    <string name="friends_search_button">Find</string>
+    <string name="friends_searching">Looking up player…</string>
+    <string name="friends_select_difficulty">Choose Puzzle Toughness</string>
+    <string name="friends_send_invite_button">Send Friendly Invite</string>
+    <string name="friends_sending_invite">Sending…</string>
+    <string name="friends_not_found">No registered player found with exact username @%1$s.</string>
+    <string name="friends_self_blocked">Blocked: @%1$s is your own username. You cannot invite yourself.</string>
+    <string name="friends_duplicate_blocked">Blocked: A pending invite already exists with @%1$s. Wait for a response or cancel it below.</string>
+    <string name="friends_active_match_blocked">You already have an active friendly match with @%1$s.</string>
+    <string name="friends_join_active_match">Join Live Match</string>
+    <string name="friends_incoming_section">Incoming Invites</string>
+    <string name="friends_incoming_empty">No incoming friend invites yet. Share your @username so friends can challenge you.</string>
+    <string name="friends_outgoing_section">Sent Invites</string>
+    <string name="friends_outgoing_empty">No sent invites yet. Look up a friend\'s exact username above to start a friendly race.</string>
+    <string name="friends_action_accept">Accept</string>
+    <string name="friends_action_decline">Decline</string>
+    <string name="friends_action_cancel">Cancel Invite</string>
+    <string name="friends_action_mark_expired">Mark Expired</string>
+    <string name="friends_status_pending">Pending</string>
+    <string name="friends_status_accepted">Accepted</string>
+    <string name="friends_status_declined">Declined</string>
+    <string name="friends_status_cancelled">Cancelled</string>
+    <string name="friends_status_expired">Expired</string>
+    <string name="friends_expires_in">Expires in %1$s</string>
+    <string name="friends_expired_caption">This invite expired and can no longer be accepted.</string>
+    <string name="friends_unranked_badge">Friendly • Unranked</string>
 </resources>

@@ -19,9 +19,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.GridOn
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.outlined.GridOn
+import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -32,6 +38,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -56,16 +63,26 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.sudoku.auth.AuthScreen
 import com.example.sudoku.auth.authStateFlow
 import com.example.sudoku.auth.signOutUser
+import com.example.sudoku.online.FriendInvite
+import com.example.sudoku.online.FriendInviteRepository
+import com.example.sudoku.online.FriendsViewModel
+import com.example.sudoku.online.NetworkStatusMonitor
 import com.example.sudoku.online.OnlineMatchRepository
 import com.example.sudoku.online.OnlinePhase
 import com.example.sudoku.online.OnlineSudokuViewModel
+import com.example.sudoku.online.PlayerProfile
+import com.example.sudoku.online.ProfileRepository
+import com.example.sudoku.online.ProfileViewModel
+import com.example.sudoku.online.UiState
 import com.example.sudoku.ui.AppScreen
 import com.example.sudoku.ui.SudokuViewModel
+import com.example.sudoku.ui.screens.FriendsScreen
 import com.example.sudoku.ui.screens.GameScreen
 import com.example.sudoku.ui.screens.HomeScreen
 import com.example.sudoku.ui.screens.MatchmakingScreen
 import com.example.sudoku.ui.screens.OnlineHubScreen
 import com.example.sudoku.ui.screens.OnlineRaceScreen
+import com.example.sudoku.ui.screens.ProfileScreen
 import com.example.ui.theme.ZenSudokuTheme
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -73,7 +90,9 @@ import com.google.firebase.firestore.FirebaseFirestore
 
 private enum class HubTab {
     SOLO,
-    ONLINE
+    ONLINE,
+    FRIENDS,
+    PROFILE
 }
 
 class MainActivity : ComponentActivity() {
@@ -118,12 +137,12 @@ fun ZenSudokuApp() {
         if (user == null) {
             AuthScreen(onAuthSuccess = {})
         } else {
+            // Never derive public display names from email addresses or sign-in credentials.
+            val safeInitialName = user.displayName?.takeIf { it.isNotBlank() } ?: "Zen Player"
             key(user.uid) {
                 AuthenticatedZenSudokuApp(
                     currentUserId = user.uid,
-                    displayName = user.displayName?.takeIf { it.isNotBlank() }
-                        ?: user.email?.substringBefore("@")
-                        ?: "Zen Player",
+                    initialDisplayName = safeInitialName,
                     soloViewModel = soloViewModel,
                     isDarkTheme = isDarkTheme
                 )
@@ -135,16 +154,19 @@ fun ZenSudokuApp() {
 @Composable
 private fun AuthenticatedZenSudokuApp(
     currentUserId: String,
-    displayName: String,
+    initialDisplayName: String,
     soloViewModel: SudokuViewModel,
     isDarkTheme: Boolean
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+    val networkMonitor = remember(context) { NetworkStatusMonitor(context) }
+    val isOnline by remember(networkMonitor) { networkMonitor.observeIsOnline() }
+        .collectAsStateWithLifecycle(initialValue = networkMonitor.isCurrentlyOnline())
 
     val onlineViewModel: OnlineSudokuViewModel = viewModel(
-        key = currentUserId,
+        key = "online_$currentUserId",
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY]) {
@@ -155,7 +177,43 @@ private fun AuthenticatedZenSudokuApp(
                 OnlineSudokuViewModel(
                     repository = OnlineMatchRepository(db),
                     currentUserId = currentUserId,
-                    displayName = displayName
+                    displayName = initialDisplayName
+                )
+            }
+        }
+    )
+
+    val profileViewModel: ProfileViewModel = viewModel(
+        key = "profile_$currentUserId",
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) {
+                    "APPLICATION_KEY missing from CreationExtras"
+                }
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                ProfileViewModel(
+                    matchRepository = OnlineMatchRepository(db),
+                    profileRepository = ProfileRepository(db),
+                    currentUserId = currentUserId,
+                    fallbackName = initialDisplayName
+                )
+            }
+        }
+    )
+
+    val friendsViewModel: FriendsViewModel = viewModel(
+        key = "friends_$currentUserId",
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) {
+                    "APPLICATION_KEY missing from CreationExtras"
+                }
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                FriendsViewModel(
+                    inviteRepository = FriendInviteRepository(db),
+                    currentUserId = currentUserId
                 )
             }
         }
@@ -165,13 +223,50 @@ private fun AuthenticatedZenSudokuApp(
     val onlineFlowState by onlineViewModel.flowState.collectAsStateWithLifecycle()
     val profileState by onlineViewModel.profileState.collectAsStateWithLifecycle()
     val leaderboardState by onlineViewModel.leaderboardState.collectAsStateWithLifecycle()
+    val profileUiState by profileViewModel.uiState.collectAsStateWithLifecycle()
+    val friendsUiState by friendsViewModel.uiState.collectAsStateWithLifecycle()
+    val incomingInvitesState by friendsViewModel.incomingInvitesState.collectAsStateWithLifecycle()
+    val outgoingInvitesState by friendsViewModel.outgoingInvitesState.collectAsStateWithLifecycle()
+    val nowMillis by friendsViewModel.nowMillis.collectAsStateWithLifecycle()
 
     var selectedTab by rememberSaveable { mutableStateOf(HubTab.SOLO) }
+
+    // Auto-enter live friendly match when an outgoing pending invite is accepted by the friend.
+    LaunchedEffect(friendsUiState.pendingAutoJoinMatchId, onlineFlowState.phase) {
+        val autoMatchId = friendsUiState.pendingAutoJoinMatchId
+        if (!autoMatchId.isNullOrBlank() && onlineFlowState.phase == OnlinePhase.HUB) {
+            friendsViewModel.consumeAutoJoinMatchId()
+            selectedTab = HubTab.FRIENDS
+            onlineViewModel.joinFriendlyMatch(autoMatchId)
+        }
+    }
+
+    val pendingIncomingCount = remember(incomingInvitesState, nowMillis) {
+        val list = (incomingInvitesState as? UiState.Success)?.data.orEmpty()
+        list.count { it.effectiveStatusAt(nowMillis) == FriendInvite.STATUS_PENDING }
+    }
+
+    val resolvedProfile = (profileState as? UiState.Success)?.data
+        ?: profileUiState.profile
+        ?: PlayerProfile(
+            id = currentUserId,
+            userId = currentUserId,
+            accountName = initialDisplayName,
+            displayName = initialDisplayName
+        )
 
     val isFullScreenSession = when {
         onlineFlowState.phase != OnlinePhase.HUB -> true
         soloUiState.screen == AppScreen.GAME -> true
         else -> false
+    }
+
+    val performSignOut: () -> Unit = {
+        signOutUser(
+            credentialManager = credentialManager,
+            scope = scope,
+            beforeSignOut = { onlineViewModel.cleanupBeforeSignOut() }
+        )
     }
 
     if (isFullScreenSession) {
@@ -208,7 +303,11 @@ private fun AuthenticatedZenSudokuApp(
                     onDismissResign = onlineViewModel::dismissResignDialog,
                     onConfirmResign = onlineViewModel::confirmResignMatch,
                     onPlayAgain = onlineViewModel::queueAgainAfterMatch,
-                    onBackToHub = onlineViewModel::returnToOnlineHub,
+                    onBackToHub = {
+                        val wasFriendly = onlineFlowState.liveMatch?.isFriendlyMatch() == true
+                        onlineViewModel.returnToOnlineHub()
+                        selectedTab = if (wasFriendly) HubTab.FRIENDS else HubTab.ONLINE
+                    },
                     onToggleTheme = { soloViewModel.toggleTheme(isDarkTheme) }
                 )
 
@@ -248,38 +347,21 @@ private fun AuthenticatedZenSudokuApp(
                         NavigationRail(
                             containerColor = MaterialTheme.colorScheme.surface
                         ) {
-                            NavigationRailItem(
-                                selected = selectedTab == HubTab.SOLO,
-                                onClick = { selectedTab = HubTab.SOLO },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selectedTab == HubTab.SOLO) {
-                                            Icons.Filled.GridOn
-                                        } else {
-                                            Icons.Outlined.GridOn
-                                        },
-                                        contentDescription = stringResource(R.string.nav_solo)
-                                    )
-                                },
-                                label = { Text(stringResource(R.string.nav_solo)) },
-                                modifier = Modifier.testTag("nav_tab_solo")
-                            )
-                            NavigationRailItem(
-                                selected = selectedTab == HubTab.ONLINE,
-                                onClick = { selectedTab = HubTab.ONLINE },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selectedTab == HubTab.ONLINE) {
-                                            Icons.Filled.Public
-                                        } else {
-                                            Icons.Outlined.Public
-                                        },
-                                        contentDescription = stringResource(R.string.nav_online)
-                                    )
-                                },
-                                label = { Text(stringResource(R.string.nav_online)) },
-                                modifier = Modifier.testTag("nav_tab_online")
-                            )
+                            HubTab.entries.forEach { tab ->
+                                NavigationRailItem(
+                                    selected = selectedTab == tab,
+                                    onClick = { selectedTab = tab },
+                                    icon = {
+                                        HubTabIcon(
+                                            tab = tab,
+                                            selected = selectedTab == tab,
+                                            pendingIncomingCount = pendingIncomingCount
+                                        )
+                                    },
+                                    label = { Text(stringResource(tabLabelRes(tab))) },
+                                    modifier = Modifier.testTag(tabTestTag(tab))
+                                )
+                            }
                         }
 
                         Box(modifier = Modifier.weight(1f)) {
@@ -289,18 +371,21 @@ private fun AuthenticatedZenSudokuApp(
                                 profileState = profileState,
                                 leaderboardState = leaderboardState,
                                 onlineFlowState = onlineFlowState,
+                                profileUiState = profileUiState,
+                                friendsUiState = friendsUiState,
+                                incomingInvitesState = incomingInvitesState,
+                                outgoingInvitesState = outgoingInvitesState,
+                                resolvedProfile = resolvedProfile,
+                                nowMillis = nowMillis,
+                                isOnline = isOnline,
                                 currentUserId = currentUserId,
-                                displayName = displayName,
                                 isDarkTheme = isDarkTheme,
                                 soloViewModel = soloViewModel,
                                 onlineViewModel = onlineViewModel,
-                                onSignOutConfirmed = {
-                                    signOutUser(
-                                        credentialManager = credentialManager,
-                                        scope = scope,
-                                        beforeSignOut = { onlineViewModel.cleanupBeforeSignOut() }
-                                    )
-                                }
+                                profileViewModel = profileViewModel,
+                                friendsViewModel = friendsViewModel,
+                                onSwitchTab = { selectedTab = it },
+                                onSignOutConfirmed = performSignOut
                             )
                         }
                     }
@@ -313,38 +398,21 @@ private fun AuthenticatedZenSudokuApp(
                         NavigationBar(
                             containerColor = MaterialTheme.colorScheme.surface
                         ) {
-                            NavigationBarItem(
-                                selected = selectedTab == HubTab.SOLO,
-                                onClick = { selectedTab = HubTab.SOLO },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selectedTab == HubTab.SOLO) {
-                                            Icons.Filled.GridOn
-                                        } else {
-                                            Icons.Outlined.GridOn
-                                        },
-                                        contentDescription = stringResource(R.string.nav_solo)
-                                    )
-                                },
-                                label = { Text(stringResource(R.string.nav_solo)) },
-                                modifier = Modifier.testTag("nav_tab_solo")
-                            )
-                            NavigationBarItem(
-                                selected = selectedTab == HubTab.ONLINE,
-                                onClick = { selectedTab = HubTab.ONLINE },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selectedTab == HubTab.ONLINE) {
-                                            Icons.Filled.Public
-                                        } else {
-                                            Icons.Outlined.Public
-                                        },
-                                        contentDescription = stringResource(R.string.nav_online)
-                                    )
-                                },
-                                label = { Text(stringResource(R.string.nav_online)) },
-                                modifier = Modifier.testTag("nav_tab_online")
-                            )
+                            HubTab.entries.forEach { tab ->
+                                NavigationBarItem(
+                                    selected = selectedTab == tab,
+                                    onClick = { selectedTab = tab },
+                                    icon = {
+                                        HubTabIcon(
+                                            tab = tab,
+                                            selected = selectedTab == tab,
+                                            pendingIncomingCount = pendingIncomingCount
+                                        )
+                                    },
+                                    label = { Text(stringResource(tabLabelRes(tab))) },
+                                    modifier = Modifier.testTag(tabTestTag(tab))
+                                )
+                            }
                         }
                     }
                 ) { innerPadding ->
@@ -359,18 +427,21 @@ private fun AuthenticatedZenSudokuApp(
                             profileState = profileState,
                             leaderboardState = leaderboardState,
                             onlineFlowState = onlineFlowState,
+                            profileUiState = profileUiState,
+                            friendsUiState = friendsUiState,
+                            incomingInvitesState = incomingInvitesState,
+                            outgoingInvitesState = outgoingInvitesState,
+                            resolvedProfile = resolvedProfile,
+                            nowMillis = nowMillis,
+                            isOnline = isOnline,
                             currentUserId = currentUserId,
-                            displayName = displayName,
                             isDarkTheme = isDarkTheme,
                             soloViewModel = soloViewModel,
                             onlineViewModel = onlineViewModel,
-                            onSignOutConfirmed = {
-                                signOutUser(
-                                    credentialManager = credentialManager,
-                                    scope = scope,
-                                    beforeSignOut = { onlineViewModel.cleanupBeforeSignOut() }
-                                )
-                            }
+                            profileViewModel = profileViewModel,
+                            friendsViewModel = friendsViewModel,
+                            onSwitchTab = { selectedTab = it },
+                            onSignOutConfirmed = performSignOut
                         )
                     }
                 }
@@ -379,18 +450,68 @@ private fun AuthenticatedZenSudokuApp(
     }
 }
 
+private fun tabLabelRes(tab: HubTab): Int = when (tab) {
+    HubTab.SOLO -> R.string.nav_solo
+    HubTab.ONLINE -> R.string.nav_online
+    HubTab.FRIENDS -> R.string.nav_friends
+    HubTab.PROFILE -> R.string.nav_profile
+}
+
+private fun tabTestTag(tab: HubTab): String = when (tab) {
+    HubTab.SOLO -> "nav_tab_solo"
+    HubTab.ONLINE -> "nav_tab_online"
+    HubTab.FRIENDS -> "nav_tab_friends"
+    HubTab.PROFILE -> "nav_tab_profile"
+}
+
+@Composable
+private fun HubTabIcon(
+    tab: HubTab,
+    selected: Boolean,
+    pendingIncomingCount: Int
+) {
+    val icon = when (tab) {
+        HubTab.SOLO -> if (selected) Icons.Filled.GridOn else Icons.Outlined.GridOn
+        HubTab.ONLINE -> if (selected) Icons.Filled.Public else Icons.Outlined.Public
+        HubTab.FRIENDS -> if (selected) Icons.Filled.Group else Icons.Outlined.Group
+        HubTab.PROFILE -> if (selected) Icons.Filled.Person else Icons.Outlined.Person
+    }
+    val cd = stringResource(tabLabelRes(tab))
+
+    if (tab == HubTab.FRIENDS && pendingIncomingCount > 0) {
+        BadgedBox(
+            badge = {
+                Badge { Text(pendingIncomingCount.coerceAtMost(9).toString()) }
+            }
+        ) {
+            Icon(imageVector = icon, contentDescription = cd)
+        }
+    } else {
+        Icon(imageVector = icon, contentDescription = cd)
+    }
+}
+
 @Composable
 private fun HubContent(
     selectedTab: HubTab,
     soloUiState: com.example.sudoku.ui.SudokuUiState,
-    profileState: com.example.sudoku.online.UiState<com.example.sudoku.online.PlayerProfile>,
-    leaderboardState: com.example.sudoku.online.UiState<List<com.example.sudoku.online.LeaderboardEntry>>,
+    profileState: UiState<PlayerProfile>,
+    leaderboardState: UiState<List<com.example.sudoku.online.LeaderboardEntry>>,
     onlineFlowState: com.example.sudoku.online.OnlineFlowState,
+    profileUiState: com.example.sudoku.online.ProfileUiState,
+    friendsUiState: com.example.sudoku.online.FriendsUiState,
+    incomingInvitesState: UiState<List<FriendInvite>>,
+    outgoingInvitesState: UiState<List<FriendInvite>>,
+    resolvedProfile: PlayerProfile,
+    nowMillis: Long,
+    isOnline: Boolean,
     currentUserId: String,
-    displayName: String,
     isDarkTheme: Boolean,
     soloViewModel: SudokuViewModel,
     onlineViewModel: OnlineSudokuViewModel,
+    profileViewModel: ProfileViewModel,
+    friendsViewModel: FriendsViewModel,
+    onSwitchTab: (HubTab) -> Unit,
     onSignOutConfirmed: () -> Unit
 ) {
     AnimatedContent(
@@ -414,7 +535,8 @@ private fun HubContent(
                 leaderboardState = leaderboardState,
                 selectedLeaderboardDifficulty = onlineFlowState.selectedLeaderboardDifficulty,
                 currentUserId = currentUserId,
-                displayName = displayName,
+                displayName = resolvedProfile.displayName,
+                isOnline = isOnline,
                 isDarkTheme = isDarkTheme,
                 errorMessage = onlineFlowState.errorMessage,
                 onFindMatch = onlineViewModel::startMatchmaking,
@@ -423,6 +545,63 @@ private fun HubContent(
                 onToggleTheme = { soloViewModel.toggleTheme(isDarkTheme) },
                 onSignOutConfirmed = onSignOutConfirmed,
                 onDismissError = onlineViewModel::clearError
+            )
+
+            HubTab.FRIENDS -> FriendsScreen(
+                friendsUiState = friendsUiState,
+                incomingInvitesState = incomingInvitesState,
+                outgoingInvitesState = outgoingInvitesState,
+                currentProfile = resolvedProfile,
+                nowMillis = nowMillis,
+                isOnline = isOnline,
+                isDarkTheme = isDarkTheme,
+                onSearchQueryChanged = friendsViewModel::onSearchQueryChanged,
+                onSearchClick = { friendsViewModel.searchByExactUsername(isOnline) },
+                onSelectDifficulty = friendsViewModel::onSelectDifficulty,
+                onSendInvite = { friendsViewModel.sendInvite(resolvedProfile, isOnline) },
+                onAcceptInvite = { invite ->
+                    friendsViewModel.acceptInvite(
+                        invite = invite,
+                        isOnline = isOnline,
+                        onFriendlyMatchCreated = { matchId ->
+                            onlineViewModel.joinFriendlyMatch(matchId)
+                        }
+                    )
+                },
+                onDeclineInvite = { inviteId ->
+                    friendsViewModel.declineInvite(inviteId, isOnline)
+                },
+                onCancelInvite = { inviteId ->
+                    friendsViewModel.cancelInvite(inviteId, isOnline)
+                },
+                onMarkExpired = { inviteId ->
+                    friendsViewModel.markInviteExpired(inviteId, isOnline)
+                },
+                onJoinActiveMatch = { matchId ->
+                    friendsViewModel.rejoinAcceptedMatch(
+                        matchId = matchId,
+                        isOnline = isOnline,
+                        onJoinMatch = { onlineViewModel.joinFriendlyMatch(it) }
+                    )
+                },
+                onOpenProfileTab = { onSwitchTab(HubTab.PROFILE) },
+                onDismissMessages = friendsViewModel::clearMessages,
+                onToggleTheme = { soloViewModel.toggleTheme(isDarkTheme) }
+            )
+
+            HubTab.PROFILE -> ProfileScreen(
+                uiState = profileUiState,
+                isOnline = isOnline,
+                isDarkTheme = isDarkTheme,
+                onAccountNameChanged = profileViewModel::onAccountNameChanged,
+                onDisplayNameChanged = profileViewModel::onDisplayNameChanged,
+                onUsernameChanged = profileViewModel::onUsernameChanged,
+                onSave = { profileViewModel.onSave(isOnline) },
+                onCancel = profileViewModel::onCancel,
+                onRetryLoad = profileViewModel::retryLoad,
+                onDismissBanners = profileViewModel::clearBanners,
+                onToggleTheme = { soloViewModel.toggleTheme(isDarkTheme) },
+                onSignOutConfirmed = onSignOutConfirmed
             )
         }
     }
